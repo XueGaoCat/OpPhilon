@@ -186,6 +186,33 @@ impl Play {
 }
 
 impl Note {
+    /// Current screen-space position of the note head at `now`. This mirrors
+    /// `render` and is used so a Bad effect appears where the note was hit,
+    /// rather than on the judgement line.
+    pub(super) fn visual_position(&self, line:&Line, mut pose: Pose, now: f32, community: bool) -> Vec2 {
+        if !community { pose.scroll = SCROLL; }
+        let hold = self.kind == Kind::Hold;
+        let delta = (self.floor - pose.floor) as f32;
+        let height = delta * pose.scroll
+            + if self.speed != 0. { self.y_offset / self.speed } else { 0. };
+        let (x, y, _size, _opacity, incline) = line.visuals.note(height, now);
+        let scroll = pose.scroll * y;
+        let distance = if hold && self.tail_floor.is_none() {
+            if now > self.time { 0. } else { delta * scroll }
+        } else if hold && now > self.time {
+            0.
+        } else {
+            delta * self.speed * scroll
+        };
+        let axis = vec2(pose.axis.y, -pose.axis.x) * if self.above { 1. } else { -1. };
+        let horizontal = if hold {
+            self.x
+        } else {
+            self.x * x * (1. - incline * (distance + self.y_offset) / 360.)
+        };
+        pose.target(horizontal) + axis * (distance + self.y_offset)
+    }
+
     fn render(&self, line:&Line,pose: Pose, now: f32, scale: f32, skin: &Skin,highlight:bool,custom:Option<&crate::skin::Skin>) {
         let hold = self.kind == Kind::Hold;
         let delta = (self.floor - pose.floor) as f32;

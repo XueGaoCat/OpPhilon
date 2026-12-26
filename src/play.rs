@@ -288,7 +288,14 @@ impl Play {
                         n.state = State::Armed;
                     } else {
                         c.holding = n.kind == Kind::Hold;
-                        Self::strike(n, poses[n.line], now, Grade::at(now - n.time),
+                        let grade = Grade::at(now - n.time);
+                        let bad_position = if grade == Grade::Bad {
+                            let line = &self.lines[n.line];
+                            Some(n.visual_position(line, poses[n.line], now, self.community))
+                        } else {
+                            None
+                        };
+                        Self::strike(n, poses[n.line], now, grade, bad_position,
                             &mut self.stats, &mut self.effects, &mut sounds);
                     }
                 }
@@ -299,7 +306,7 @@ impl Play {
             let dt = now - n.time;
             match n.state {
                 State::Waiting if auto && dt >= -1e-6 => {
-                    Self::strike(n, pose, n.time, Grade::Perfect, &mut self.stats,
+                    Self::strike(n, pose, n.time, Grade::Perfect, None, &mut self.stats,
                         &mut self.effects, &mut sounds);
                 }
                 State::Waiting if dt > GOOD => {
@@ -313,7 +320,7 @@ impl Play {
                 _ => {}
             }
             if matches!(n.state, State::Armed) && dt >= 0. {
-                Self::strike(n, pose, now, Grade::Perfect, &mut self.stats,
+                Self::strike(n, pose, now, Grade::Perfect, None, &mut self.stats,
                     &mut self.effects, &mut sounds);
             }
             if let State::Holding { grade, mut contact, mut pulse } = n.state {
@@ -356,7 +363,7 @@ impl Play {
         sounds
     }
 
-    fn strike(n: &mut Note, pose: Pose, at: f32, grade: Grade, stats: &mut Stats,
+    fn strike(n: &mut Note, pose: Pose, at: f32, grade: Grade, bad_position: Option<Vec2>, stats: &mut Stats,
         effects: &mut Vec<Effect>, sounds: &mut Vec<u8>) {
         if grade != Grade::Bad {
             sounds.push(match n.kind {
@@ -365,7 +372,12 @@ impl Play {
                 Kind::Flick => 2,
             });
         }
-        effects.push(Effect { position: pose.target(n.x), angle: pose.angle, grade, time: at });
+        effects.push(Effect {
+            position: bad_position.unwrap_or_else(|| pose.target(n.x)),
+            angle: pose.angle,
+            grade,
+            time: at,
+        });
         if n.kind == Kind::Hold {
             n.state = State::Holding { grade, contact: at, pulse: at };
         } else {
@@ -401,6 +413,24 @@ mod tests {
         assert_eq!(p.stats().max_combo,2);
         assert_eq!(p.stats().perfect,2);
         assert_eq!(p.stats().score,646250);
+    }
+
+    #[test]
+    fn bad_effect_uses_note_position() {
+        let mut p = Play::new(FIXTURE).unwrap();
+        let tap = p.notes.iter().position(|n| n.kind == Kind::Tap).unwrap();
+        let line = p.notes[tap].line;
+        let time = p.notes[tap].time - 0.17;
+        let pose = p.poses(time)[line];
+        let line_position = pose.target(p.notes[tap].x);
+        let note_position = p.notes[tap].visual_position(&p.lines[line], pose, time, p.community);
+        let mut finger = Contact { pressed: true, position: Some(vec2(980., 0.)), ..Default::default() };
+        p.advance(time, false, std::slice::from_mut(&mut finger));
+        assert_eq!(p.stats.bad, 1);
+        let effect = p.effects.last().expect("Bad judgement must create an effect");
+        assert!(matches!(effect.grade, Grade::Bad));
+        assert_eq!(effect.position, note_position);
+        assert_ne!(effect.position, line_position);
     }
 
     #[test]
