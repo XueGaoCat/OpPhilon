@@ -31,7 +31,7 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
       - name: Build APK
-        run: ./tools/build_android.sh
+        run: bash tools/build_android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: OpPhilon-android
@@ -45,7 +45,7 @@ jobs:
         with:
           targets: aarch64-apple-ios
       - name: Build IPA
-        run: ./tools/build_ios.sh
+        run: bash tools/build_ios.sh
       - uses: actions/upload-artifact@v4
         with:
           name: OpPhilon-ios
