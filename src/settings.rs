@@ -413,6 +413,8 @@ impl App{
                     Ok(())=>{self.sound("Tap1");self.notice("已选择 AssetsPack，下次启动时自动导入");}
                     Err(e)=>self.notice(format!("无法选择资源包  {e}")),
                 }
+            }else if cfg!(any(target_os="android",target_os="ios")){
+                self.notice("请将 AssetsPack.zip 放入应用数据目录后重试");
             }
         }
         let skins=Plate::new(497.,835.,183.,46.);

@@ -1,66 +1,54 @@
-# 一键推送 OpPhilon 到 GitHub。
-# 用法：在项目根目录执行  powershell -ExecutionPolicy Bypass -File tools\push_github.ps1
-# 首次使用前先登录：gh auth login （或设置环境变量 GITHUB_TOKEN）
+# Run from any directory. Authentication uses Git, gh or GITHUB_TOKEN.
 param(
-    [string]$Repo = "https://github.com/XueGaoCat/OpPhilon.git",
-    [string]$Message = "OpPhilon: desktop + mobile support"
+    [string]$Repo,
+    [string]$Message = "OpPhilon: update sources and mobile builds"
 )
 $ErrorActionPreference = "Stop"
-Set-Location (Split-Path -Parent $PSScriptRoot)
-Set-Location ..
 
-function Fail($msg) { Write-Host "✘ $msg" -ForegroundColor Red; exit 1 }
-
-# 1. 初始化仓库
-if (-not (Test-Path ".git")) {
-    Write-Host "初始化 git 仓库…" -ForegroundColor Cyan
-    git init | Out-Null
+function Invoke-OpPhilonGit {
+    & git @args
+    if ($LASTEXITCODE -ne 0) { throw "git failed with exit code $LASTEXITCODE" }
 }
 
-# 2. 身份（本地提交用，可随意）
-git config user.name "OpPhilon" 2>$null
-git config user.email "op@philon.local" 2>$null
-
-# 3. 暂存并提交
-git add .
-git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) {
-    git commit -m $Message | Out-Null
-    Write-Host "✔ 已提交：$Message" -ForegroundColor Green
-} else {
-    Write-Host "· 无改动可提交" -ForegroundColor DarkGray
-}
-
-# 4. 配置远程与主分支
-git remote remove origin 2>$null
-git remote add origin $Repo
-git branch -M main
-
-# 5. 认证检查
-$gh = Get-Command gh -ErrorAction SilentlyContinue
-$token = $env:GITHUB_TOKEN
-if (-not $gh -and -not $token) {
-    Fail "未找到 gh 且未设置 GITHUB_TOKEN。请先运行：gh auth login"
-}
-
-# 6. 推送
-if ($token) {
-    $tokenUrl = $Repo -replace '^https://', "https://$($token)@"
-    Write-Host "使用 GITHUB_TOKEN 推送…" -ForegroundColor Cyan
-    git push -u $tokenUrl main
-} else {
-    Write-Host "使用 gh 登录态推送…" -ForegroundColor Cyan
-    git push -u origin main
-}
-
-if ($LASTEXITCODE -ne 0) {
-    # 仓库可能不存在，尝试用 gh 创建
-    if ($gh) {
-        Write-Host "推送失败，尝试创建仓库…" -ForegroundColor Yellow
-        gh repo create "XueGaoCat/OpPhilon" --public --source . --push
-    } else {
-        Fail "推送失败。请确认仓库存在且有推送权限，或运行 gh auth login"
+$originalAuth = $env:OPPHILON_GIT_AUTH
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
+try {
+    if (!(Test-Path -LiteralPath Cargo.toml) -or !(Test-Path -LiteralPath .gitignore)) {
+        throw "Missing project root or .gitignore"
     }
-}
+    if (!(Test-Path -LiteralPath .git)) { Invoke-OpPhilonGit init -b master }
+    $branch = Invoke-OpPhilonGit branch --show-current
+    if (!$branch) { throw "Check out a branch before pushing" }
+    if ((Invoke-OpPhilonGit remote) -contains 'origin') {
+        if ($Repo -and $Repo -ne (Invoke-OpPhilonGit remote get-url --push origin)) {
+            throw "Existing origin differs from -Repo. Check git remote -v before pushing."
+        }
+    } else {
+        if (!$Repo) { $Repo = 'https://github.com/XueGaoCat/OpPhilon.git' }
+        Invoke-OpPhilonGit remote add origin $Repo
+    }
 
-Write-Host "✔ 已推送到 $Repo" -ForegroundColor Green
+    Invoke-OpPhilonGit add -A -- .
+    git diff --cached --quiet
+    if ($LASTEXITCODE -eq 1) {
+        Invoke-OpPhilonGit commit -m $Message
+    } elseif ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect staged files"
+    }
+
+    $auth = @()
+    $url = Invoke-OpPhilonGit remote get-url --push origin
+    if ($url -like 'https://github.com/*') {
+        if ($env:GITHUB_TOKEN) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes("x-access-token:$env:GITHUB_TOKEN")
+            $env:OPPHILON_GIT_AUTH = "Authorization: Basic " + [Convert]::ToBase64String($bytes)
+            $auth = @('--config-env=http.https://github.com/.extraheader=OPPHILON_GIT_AUTH')
+        } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
+            $auth = @('-c', 'credential.https://github.com.helper=!gh auth git-credential')
+        }
+    }
+    Invoke-OpPhilonGit @auth push -u origin $branch
+} finally {
+    $env:OPPHILON_GIT_AUTH = $originalAuth
+    Pop-Location
+}

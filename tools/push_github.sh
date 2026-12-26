@@ -1,33 +1,38 @@
 #!/usr/bin/env bash
-# Initialize the repository and push to GitHub. The push needs an authenticated
-# token; run `gh auth login` first, or set a GITHUB_TOKEN environment variable.
+# Run from any directory. Authentication uses Git, gh or GITHUB_TOKEN.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[[ -f Cargo.toml && -f .gitignore ]] || { echo "Missing project root or .gitignore" >&2; exit 1; }
+[[ -e .git ]] || git init -b master
+branch=$(git branch --show-current)
+[[ -n "$branch" ]] || { echo "Check out a branch before pushing" >&2; exit 1; }
 
-REMOTE="${REMOTE:-https://github.com/XueGaoCat/OpPhilon.git}"
-
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git init
+if url=$(git remote get-url --push origin 2>/dev/null); then
+    if [[ -n "${REMOTE:-}" && "$REMOTE" != "$url" ]]; then
+        echo "Existing origin differs from REMOTE. Check git remote -v before pushing." >&2
+        exit 1
+    fi
+else
+    url=${REMOTE:-https://github.com/XueGaoCat/OpPhilon.git}
+    git remote add origin "$url"
 fi
-git config user.name  "OpPhilon"       || true
-git config user.email "op@philon.local" || true
 
-git add .
+git add -A -- .
 if git diff --cached --quiet; then
-    echo "Nothing to commit."
+    echo 'Nothing to commit.'
 else
-    git commit -m "OpPhilon: desktop + Android/iOS cross-compilation, AssetsPack and Phira skin packs"
+    [[ $? == 1 ]] || exit 1
+    git commit -m "${MESSAGE:-OpPhilon: update sources and mobile builds}"
 fi
 
-git remote remove origin 2>/dev/null || true
-git remote add origin "$REMOTE"
-git branch -M main
-
-if git ls-remote --exit-code "$REMOTE" >/dev/null 2>&1; then
-    echo "Remote exists; pushing."
-    git push -u origin main
-else
-    echo "Cannot reach $REMOTE (needs authentication or the repo does not exist)."
-    echo "Run: gh auth login  (or export GITHUB_TOKEN=...) then re-run this script."
-    exit 1
+auth=()
+if [[ "$url" == https://github.com/* ]]; then
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+        export OPPHILON_GIT_AUTH="Authorization: Basic $basic"
+        auth=(--config-env=http.https://github.com/.extraheader=OPPHILON_GIT_AUTH)
+    elif command -v gh >/dev/null; then
+        auth=(-c 'credential.https://github.com.helper=!gh auth git-credential')
+    fi
 fi
+git "${auth[@]}" push -u origin "$branch"

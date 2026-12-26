@@ -1,5 +1,7 @@
 # OpPhilon
 
+Android APK 和 iOS IPA 可在 GitHub Actions 中分别构建。平台选择、签名和首次导入资源包见[移动端构建说明](docs/MOBILE.md)。
+
 用 Rust（macroquad）复刻 **Phigros 4.1.0 (162)** 的场景、界面与可游玩流程的本地项目。  
 素材来自 `素材/Phigros-4.1.0-162.apk` 与 `D:\Phigros` 的解包资源；项目只使用本地文件，不联网、不修改原 APK。
 

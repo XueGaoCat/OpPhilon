@@ -1,6 +1,7 @@
 """Prepare the Android launcher from the Miniquad source selected by Cargo."""
 import json
 from pathlib import Path
+import re
 import sys
 from xml.etree import ElementTree as xml
 from zipfile import ZIP_STORED, ZipFile
@@ -49,7 +50,8 @@ def prepare(metadata, out, compile_sdk):
     def attrs(**values):
         return {f'{{{namespace}}}{k}': str(v) for k, v in values.items()}
 
-    manifest = xml.Element('manifest', {'package': android['package'], **attrs(versionCode=1, versionName='0.1.0')})
+    manifest = xml.Element('manifest', {'package': android['package'],
+                           **attrs(versionCode=android['version_code'], versionName=ids[root['id']]['version'])})
     xml.SubElement(manifest, 'uses-sdk', attrs(minSdkVersion=min_sdk, targetSdkVersion=target_sdk))
     xml.SubElement(manifest, 'uses-feature', attrs(glEsVersion='0x00020000', required='true'))
     app = xml.SubElement(manifest, 'application', attrs(label=android['application']['label'],
@@ -62,9 +64,26 @@ def prepare(metadata, out, compile_sdk):
     xml.ElementTree(manifest).write(out / 'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
 
 
+def verify_jni(javap, bridge):
+    """Compare the actual JVM descriptors to RegisterNatives before D8 runs."""
+    declarations = re.findall(
+        r'\bnative\s+\w+\s+(\w+)\([^)]*\);\s+descriptor:\s+(\S+)', javap
+    )
+    registrations = re.findall(r'method!\(\s*c"(\w+)"\s*,\s*c"([^"]+)"', bridge)
+    expected = set(registrations) | {('init', '(Ljava/lang/Object;)I')}
+    actual = set(declarations)
+    if not registrations or actual != expected or len(actual) != len(declarations):
+        raise ValueError(f'QuadNative JNI mismatch: missing in Java {sorted(expected - actual)}, '
+                         f'unregistered Java declarations {sorted(actual - expected)}')
+    print(f'Checked all {len(actual)} QuadNative method descriptors')
+
+
 def main(args):
     cmd, *args = args
-    if cmd == 'add':
+    if cmd == 'verify-jni':
+        java, rust = args
+        verify_jni(Path(java).read_text(encoding='utf-8-sig'), Path(rust).read_text(encoding='utf-8'))
+    elif cmd == 'add':
         work, library, abi = args
         work, library = Path(work), Path(library)
         dex = sorted((work / 'dex').glob('classes*.dex'))
@@ -74,6 +93,7 @@ def main(args):
             for file in dex:
                 apk.write(file, file.name)
             apk.write(library, f'lib/{abi}/libopphilon.so')
+            apk.write('public/OFL-NotoSansSC.txt', 'assets/OFL-NotoSansSC.txt')
     else:
         path, *rest, compile_sdk = args
         metadata = json.loads(Path(path).read_text(encoding='utf-8-sig'))

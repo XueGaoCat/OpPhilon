@@ -9,6 +9,10 @@ __pycache__/
 *.exe
 *.ipa
 *.apk
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
 *.zip
 /.workbuddy/
 /references/trigrid/resources/

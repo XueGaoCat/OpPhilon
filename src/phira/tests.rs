@@ -1,5 +1,5 @@
 use super::*;
-use crate::{data::{Data,Profile},play::Play};
+use crate::{data::{Chapter,Data,Profile},play::Play};
 use std::{fs,io::{Cursor,Write},path::{Path,PathBuf}};
 use zip::{ZipWriter,write::SimpleFileOptions};
 
@@ -64,7 +64,19 @@ fn nested_package_reopens_and_scores_separately(){
     assert_eq!(play.stats().total,1);
     assert!(play.update(0.51,true).is_empty());
     assert_eq!(play.update(0.53,true),vec![0]);
-    let mut db=Data::load().unwrap();
+    // Public builds have no developer catalog. Keep a local song with the
+    // same title and difficulty to exercise score isolation in a clean clone.
+    let mut local=installed.clone();
+    local.id="Local.0".into();
+    local.chapter="Single".into();
+    local.charts[0].source.clear();
+    let chapter=|image:&str,members|Chapter{
+        name:image.into(),subtitle:String::new(),image:image.into(),members
+    };
+    let mut db=Data{
+        songs:vec![local],chapters:vec![chapter("AllSong",vec![0]),chapter(CHAPTER,vec![])],
+        files:vec![],tips:vec![],credits:vec![],avatars:vec![],licenses:String::new(),original_songs:1,
+    };
     let count=db.chapters[0].members.len();
     let p=db.phira();
     let i=db.add_phira(installed.clone());
@@ -75,6 +87,7 @@ fn nested_package_reopens_and_scores_separately(){
     let mut cfg=Profile::default();
     cfg.record(&db.songs[i],0,play.stats());
     assert_eq!(cfg.rks(&db.songs),0.);
+    assert_eq!(cfg.best(&db.songs[0],0).score,0);
     assert_eq!(cfg.best(&db.songs[i],0).score,1_000_000);
 }
 

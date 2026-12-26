@@ -27,6 +27,26 @@ pub struct Video {
 }
 
 impl Video {
+    /// Inspect decoded frames without creating a GPU texture or a window.
+    #[cfg(windows)]
+    pub fn inspect_frames(
+        path: &str,
+        mut visit: impl FnMut(f32, u16, u16, &[u8]) -> Result<(), String>,
+    ) -> Result<f32, String> {
+        let mut video = Self::open(path);
+        if let Some(result) = video.finish.take() { return result; }
+        loop {
+            match video.frames.recv_timeout(std::time::Duration::from_secs(30))
+                .map_err(|error| error.to_string())? {
+                Packet::Frame(frame) => {
+                    visit(frame.at, frame.width, frame.height, &frame.rgba)?;
+                    let _ = video.recycle.try_send(frame.rgba);
+                }
+                Packet::Finished(result) => return result,
+            }
+        }
+    }
+
     pub fn open(path: &str) -> Self {
         // Mobile has no Media Foundation decoder yet. Report the clip as
         // finished immediately so chapter transitions keep moving instead of

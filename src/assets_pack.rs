@@ -187,8 +187,7 @@ pub fn prepare() -> Result<Runtime, String> {
     Ok(Runtime { root, needs_pack, public, pending_pack: pending })
 }
 
-/// Native picker used by both the import screen and Settings. Mobile devices
-/// have no file dialog; imports go through drag/drop or a shared pack file.
+/// Native picker used by both the import screen and Settings.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub fn pick_pack() -> Option<PathBuf> {
     rfd::FileDialog::new()
@@ -197,7 +196,36 @@ pub fn pick_pack() -> Option<PathBuf> {
         .pick_file()
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+// The mobile builds have no desktop picker. Look only in the app's own
+// directory when the player explicitly requests an import. An exact name
+// wins over versioned packs, so the choice is independent of directory order.
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+fn mobile_pack_in(root: &Path) -> Option<PathBuf> {
+    for ext in PACK_EXTENSIONS {
+        let path = root.join(format!("AssetsPack.{ext}"));
+        if path.is_file() { return Some(path); }
+    }
+    let mut packs = fs::read_dir(root).ok()?.flatten().map(|entry| entry.path()).filter(|path| {
+        path.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("OpPhilon-AssetsPack-"))
+            && is_pack_file(path) && path.is_file()
+    });
+    let first = packs.next()?;
+    packs.next().is_none().then_some(first)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn pick_pack() -> Option<PathBuf> {
+    let root = env::current_dir().ok()?;
+    let pack = mobile_pack_in(&root);
+    #[cfg(target_os = "ios")]
+    if pack.is_none() && let Some(parent) = root.parent() && parent.ends_with("Documents") {
+        return mobile_pack_in(parent);
+    }
+    pack
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux",
+              target_os = "android", target_os = "ios")))]
 pub fn pick_pack() -> Option<PathBuf> {
     None
 }
@@ -820,6 +848,8 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
                 ("OpPhilon 无法载入游戏资源。", "请检查资源包是否完整，或选择其他 AssetsPack。", "ASSETS_IMPORT_FAILED")
             } else if existing {
                 ("OpPhilon 已安装游戏资源。", "你可以更换 AssetsPack，也可以继续使用现有资源。", "ASSETS_PACK_INSTALLED")
+            } else if cfg!(any(target_os = "android", target_os = "ios")) {
+                ("OpPhilon 找不到游戏资源。", "将 AssetsPack.zip 放入下方数据目录，然后点按「读取资源包」。", "ASSETS_PACK_REQUIRED")
             } else {
                 ("OpPhilon 找不到游戏资源。", "将 AssetsPack 拖到此窗口，或选择本地文件。导入完成后，游戏会自动启动。", "ASSETS_PACK_REQUIRED")
             };
@@ -835,7 +865,9 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
                 text(font,label,r.center().x,r.center().y-17.*k,27.*k,if hover {blue} else {WHITE},0.5,r.w-26.*k);
                 crate::ui::activated(|p|r.contains(p))
             };
-            action.choose = button(0.,325.,if error.is_some(){"重新选择资源包"}else{"选择 AssetsPack"}) || is_key_pressed(KeyCode::Enter);
+            let choose = if cfg!(any(target_os="android",target_os="ios")) { "读取资源包" }
+                else if error.is_some() { "重新选择资源包" } else { "选择 AssetsPack" };
+            action.choose = button(0.,325.,choose) || is_key_pressed(KeyCode::Enter);
             action.skip = existing && button(351.,270.,"使用现有资源");
             if let Some(e) = error {
                 let brief:String=e.chars().take(240).collect();
@@ -873,7 +905,7 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
     };
     line(&format!("{}代码：{}",if busy {"状态"} else {"提示"},code),626.,22.);
     line(&format!("数据目录：{}",runtime.root.display()),666.,22.);
-    if !busy { line("Enter  选择文件       Esc  退出",707.,21.); }
+    if !busy && !cfg!(any(target_os="android",target_os="ios")) { line("Enter  选择文件       Esc  退出",707.,21.); }
     action
 }
 
@@ -900,6 +932,23 @@ mod tests {
     }
     impl Drop for TempRoot {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn mobile_import_only_picks_an_unambiguous_assets_pack() {
+        let temp = TempRoot::new("mobile");
+        let root = &temp.0;
+        fs::write(root.join("chart.zip"), []).unwrap();
+        fs::create_dir(root.join("OpPhilon-AssetsPack-empty.zip")).unwrap();
+        assert_eq!(mobile_pack_in(root), None);
+        let versioned = root.join("OpPhilon-AssetsPack-4.1.0.zip");
+        fs::write(&versioned, []).unwrap();
+        assert_eq!(mobile_pack_in(root), Some(versioned));
+        fs::write(root.join("OpPhilon-AssetsPack-old.pack"), []).unwrap();
+        assert_eq!(mobile_pack_in(root), None);
+        let exact = root.join("AssetsPack.zip");
+        fs::write(&exact, []).unwrap();
+        assert_eq!(mobile_pack_in(root), Some(exact));
     }
 
     fn write_pack(path: &Path, files: &[(&str, Vec<u8>)]) {
@@ -1086,6 +1135,8 @@ pub async fn import_screen(
         if action.choose && matches!(state, State::Idle { .. }) {
             if let Some(path) = pick_pack() {
                 start_import(&mut state, path, runtime.root.clone());
+            } else if cfg!(any(target_os="android",target_os="ios")) {
+                state = State::Idle { error: Some("未找到唯一的资源包。请将要导入的文件命名为 AssetsPack.zip，放入下方数据目录后重试。".into()) };
             }
         }
         if action.skip && matches!(state, State::Idle { .. }) {

@@ -8,9 +8,9 @@ publish = false
 # assets/ directory is not bundled: the game uses the Public AssetsPack flow.
 [package.metadata.android]
 package = "cat.xuegao.opphilon"
+version_code = 1
 
-# cargo-apk reads sdk versions from this nested table (target_sdk_version here
-# must match a platform installed on the build machine, e.g. android-34).
+# The installed Android platform must be at least target_sdk_version.
 [package.metadata.android.sdk]
 min_sdk_version = 26
 target_sdk_version = 34

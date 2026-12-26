@@ -12,57 +12,84 @@ case "$arch" in
 esac
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME or ANDROID_SDK_ROOT}}
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:?Set ANDROID_NDK_HOME or ANDROID_NDK_ROOT}}
+key=${ANDROID_DEBUG_KEYSTORE:-"$HOME/.android/debug.keystore"}
+python=python3
+suffix=
+case $(uname -s) in
+    Linux) host=linux-x86_64 ;;
+    Darwin) host=darwin-x86_64 ;;
+    MINGW*|MSYS*)
+        host=windows-x86_64
+        suffix=.cmd
+        python=python
+        sdk=$(cygpath -u "$sdk")
+        ndk=$(cygpath -u "$ndk")
+        key=$(cygpath -u "$key")
+        ;;
+    *) echo "Use Linux, macOS or Git Bash for Windows" >&2; exit 1 ;;
+esac
 build_tools="$sdk/build-tools/${ANDROID_BUILD_TOOLS:-35.0.0}"
 compile_sdk=${ANDROID_COMPILE_SDK:-34}
 jar="$sdk/platforms/android-$compile_sdk/android.jar"
 [[ -f "$jar" ]] || { echo "Missing SDK package platforms;android-$compile_sdk" >&2; exit 1; }
-for tool in aapt d8 zipalign apksigner; do
+for tool in aapt zipalign; do
     [[ -x "$build_tools/$tool" ]] || { echo "Missing Android build tool: $build_tools/$tool" >&2; exit 1; }
 done
-case $(uname -s) in
-    Linux) host=linux-x86_64 ;;
-    Darwin) host=darwin-x86_64 ;;
-    *) echo "Build the APK on Linux or macOS" >&2; exit 1 ;;
-esac
+for tool in d8 apksigner; do
+    [[ -s "$build_tools/lib/$tool.jar" ]] || { echo "Missing Android build tool: $tool.jar" >&2; exit 1; }
+done
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 
-rustup target add "$arch"
+rustup target list --installed | grep -Fx "$arch" >/dev/null || rustup target add "$arch"
+rustc --version
+java -version
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cargo metadata --locked --format-version 1 --filter-platform "$arch" > "$work/cargo.json"
-min_api=$(python3 tools/android_package.py min-sdk "$work/cargo.json" "$compile_sdk")
-linker="$bin/$triple$min_api-clang"
-[[ -x "$linker" ]] || { echo "Missing NDK compiler: $linker" >&2; exit 1; }
+min_api=$("$python" tools/android_package.py min-sdk "$work/cargo.json" "$compile_sdk")
+linker="$bin/$triple$min_api-clang$suffix"
+[[ -x "$linker" || ( -n "$suffix" && -f "$linker" ) ]] || { echo "Missing NDK compiler: $linker" >&2; exit 1; }
+if [[ -n "$suffix" ]]; then linker=$(cygpath -m "$linker"); fi
 link_var=$(printf '%s' "$arch" | tr '[:lower:]-' '[:upper:]_')
 export "CARGO_TARGET_${link_var}_LINKER=$linker"
+printf 'Android %s, %s, API %s, compiler: %s\n' "$arch" "$abi" "$min_api" "$linker"
 
 # Explicit target dir makes the APK's library input independent of local Cargo
 # target-dir configuration. Build the library, not the desktop binary.
 cargo rustc --locked --release --lib --crate-type cdylib --target "$arch" --features public --target-dir target -- \
-    -C link-arg=-Wl,-z,max-page-size=16384
+    -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--no-undefined
 library="target/$arch/release/libopphilon.so"
 [[ -s "$library" ]] || { echo "No Android shared library: $library" >&2; exit 1; }
 "$bin/llvm-nm" -D --defined-only "$library" > "$work/exports.txt"
-grep -Eq '[[:space:]]Java_quad_1native_QuadNative_init$' "$work/exports.txt"
+grep -Eq '[[:space:]]Java_quad_1native_QuadNative_init[[:space:]]*$' "$work/exports.txt" || {
+    echo 'libopphilon.so is missing the JNI entry point QuadNative.init' >&2; exit 1;
+}
 
-python3 tools/android_package.py prepare "$work/cargo.json" "$work" "$compile_sdk"
+"$python" tools/android_package.py prepare "$work/cargo.json" "$work" "$compile_sdk"
 mkdir -p "$work/classes" "$work/dex" target/release/apk
-javac --release 8 -classpath "$jar" -d "$work/classes" "$work"/*.java
-find "$work/classes" -name '*.class' -exec "$build_tools/d8" --lib "$jar" --min-api "$min_api" --output "$work/dex" {} +
+javac --release 8 -encoding UTF-8 -classpath "$jar" -d "$work/classes" "$work"/*.java
+javap -J-Duser.language=en -s -classpath "$work/classes" quad_native.QuadNative > "$work/methods.txt"
+"$python" tools/android_package.py verify-jni "$work/methods.txt" src/android_entry.rs
+jar cf "$work/classes.jar" -C "$work/classes" .
+java -cp "$build_tools/lib/d8.jar" com.android.tools.r8.D8 \
+    --lib "$jar" --min-api "$min_api" --output "$work/dex" "$work/classes.jar"
 "$build_tools/aapt" package -f -M "$work/AndroidManifest.xml" -I "$jar" -F "$work/base.apk"
-python3 tools/android_package.py add "$work" "$library" "$abi"
+"$python" tools/android_package.py add "$work" "$library" "$abi"
 "$build_tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
 
 # CI uses a disposable debug signature; callers can reuse a local debug key.
-key=${ANDROID_DEBUG_KEYSTORE:-"$HOME/.android/debug.keystore"}
 if [[ ! -f "$key" ]]; then
     mkdir -p "$(dirname "$key")"
     keytool -genkeypair -keystore "$key" -storepass android -keypass android \
         -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
 fi
 apk=target/release/apk/OpPhilon.apk
-"$build_tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android \
-    --key-pass pass:android --out "$apk" "$work/aligned.apk"
-"$build_tools/apksigner" verify "$apk"
-"$build_tools/aapt" dump badging "$apk"
+java -jar "$build_tools/lib/apksigner.jar" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android \
+    --key-pass pass:android --out "$work/signed.apk" "$work/aligned.apk"
+java -jar "$build_tools/lib/apksigner.jar" verify --verbose "$work/signed.apk"
+"$build_tools/zipalign" -c -P 16 4 "$work/signed.apk"
+"$build_tools/aapt" dump badging "$work/signed.apk" | tee "$work/badging.txt"
+grep -q '^launchable-activity:' "$work/badging.txt" || { echo 'APK has no launcher' >&2; exit 1; }
+grep -Fq "native-code: '$abi'" "$work/badging.txt" || { echo "Missing $abi library" >&2; exit 1; }
+cp "$work/signed.apk" "$apk"
 printf 'APK: %s\n' "$apk"

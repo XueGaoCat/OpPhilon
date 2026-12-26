@@ -1,0 +1,76 @@
+name: Android APK
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'public/**'
+      - 'tools/build_android.sh'
+      - 'tools/android_package.py'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Android Rust target
+        type: choice
+        default: aarch64-linux-android
+        options:
+          - aarch64-linux-android
+          - x86_64-linux-android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.target || 'aarch64-linux-android' }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: APK · ${{ inputs.target || 'aarch64-linux-android' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ARCH: ${{ inputs.target || 'aarch64-linux-android' }}
+      ANDROID_COMPILE_SDK: '34'
+      ANDROID_BUILD_TOOLS: '35.0.0'
+      NDK_VERSION: '28.2.13676358'
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK and NDK
+        shell: bash
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not found}}"
+          ndk="$sdk/ndk/$NDK_VERSION"
+          packages=()
+          [[ -f "$sdk/platforms/android-$ANDROID_COMPILE_SDK/android.jar" ]] || packages+=("platforms;android-$ANDROID_COMPILE_SDK")
+          [[ -x "$sdk/build-tools/$ANDROID_BUILD_TOOLS/zipalign" ]] || packages+=("build-tools;$ANDROID_BUILD_TOOLS")
+          [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]] || packages+=("ndk;$NDK_VERSION")
+          if (( ${#packages[@]} )); then
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$manager" ]]; then
+              manager=$(command -v sdkmanager) || { echo "::error::sdkmanager not found under $sdk or on PATH"; exit 1; }
+            fi
+            "$manager" --sdk_root="$sdk" --install "${packages[@]}"
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Build and verify debug-signed APK
+        run: bash tools/build_android.sh
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/release/apk/OpPhilon.apk
+          archive: false
+          if-no-files-found: error

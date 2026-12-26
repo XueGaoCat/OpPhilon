@@ -17,6 +17,17 @@ unsafe extern "C" {
     fn Java_quad_1native_QuadNative_surfaceOnCharacter(env: *mut JNIEnv, class: jobject, ch: jint);
 }
 
+// Miniquad 0.4.11 declares surfaceOnSurfaceDestroyed(Surface) in Java, but
+// its Rust callback only consumes the two implicit JNI arguments. Register
+// the Java descriptor exactly and discard the unused Surface at this boundary.
+unsafe extern "system" fn surface_destroyed(
+    env: *mut JNIEnv,
+    class: jobject,
+    _surface: jobject,
+) {
+    unsafe { Java_quad_1native_QuadNative_surfaceOnSurfaceDestroyed(env, class) }
+}
+
 // Rust cdylibs need not export JNI symbols defined in dependencies. Register
 // them from this crate's bootstrap instead of depending on linker visibility.
 #[unsafe(no_mangle)]
@@ -36,7 +47,7 @@ unsafe extern "system" fn Java_quad_1native_QuadNative_init(env: *mut JNIEnv, cl
         method!(c"activityOnPause", c"()V", Java_quad_1native_QuadNative_activityOnPause),
         method!(c"activityOnDestroy", c"()V", Java_quad_1native_QuadNative_activityOnDestroy),
         method!(c"surfaceOnSurfaceCreated", c"(Landroid/view/Surface;)V", Java_quad_1native_QuadNative_surfaceOnSurfaceCreated),
-        method!(c"surfaceOnSurfaceDestroyed", c"()V", Java_quad_1native_QuadNative_surfaceOnSurfaceDestroyed),
+        method!(c"surfaceOnSurfaceDestroyed", c"(Landroid/view/Surface;)V", surface_destroyed),
         method!(c"surfaceOnSurfaceChanged", c"(Landroid/view/Surface;II)V", Java_quad_1native_QuadNative_surfaceOnSurfaceChanged),
         method!(c"surfaceOnTouch", c"(IIFF)V", Java_quad_1native_QuadNative_surfaceOnTouch),
         method!(c"surfaceOnKeyDown", c"(I)V", Java_quad_1native_QuadNative_surfaceOnKeyDown),
