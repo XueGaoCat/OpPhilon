@@ -57,6 +57,51 @@ fn arg_value(args: &[String], names: &[&str]) -> Option<String> {
     None
 }
 
+/// Android's writable per-app directory, resolved through JNI.
+#[cfg(target_os = "android")]
+fn android_files_dir() -> Option<PathBuf> {
+    use jni::{jni_sig, jni_str, objects::{JObject, JString}};
+    let context = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(context.vm() as *mut _) };
+    vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+        let activity = unsafe { JObject::from_raw(env, context.context() as _) };
+        // Context.getExternalFilesDir(null) -> File (external, user-visible),
+        // falling back to the private Context.getFilesDir() on any error.
+        let null = JObject::null();
+        let external = env
+            .call_method(&activity, jni_str!("getExternalFilesDir"), jni_sig!("(Ljava/lang/String;)Ljava/io/File;"), &[jni::objects::JValue::Object(&null)])
+            .ok()
+            .and_then(|v| v.l().ok());
+        let file = match external {
+            Some(file) => file,
+            None => env
+                .call_method(&activity, jni_str!("getFilesDir"), jni_sig!("()Ljava/io/File;"), &[])?
+                .l()?,
+        };
+        let absolute = env
+            .call_method(&file, jni_str!("getAbsolutePath"), jni_sig!("()Ljava/lang/String;"), &[])?
+            .l()?;
+        let jstring = unsafe { JString::from_raw(env, absolute.as_raw()) };
+        Ok(jstring.to_string())
+    })
+    .ok()
+    .map(|path| PathBuf::from(path).join("OpPhilon"))
+}
+
+/// iOS Documents directory, resolved through Foundation.
+#[cfg(target_os = "ios")]
+fn ios_documents_dir() -> Option<PathBuf> {
+    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask};
+    let manager = NSFileManager::defaultManager();
+    let urls = manager.URLsForDirectory_inDomains(
+        NSSearchPathDirectory::DocumentDirectory,
+        NSSearchPathDomainMask::UserDomainMask,
+    );
+    let url = urls.firstObject()?;
+    let path = url.path()?;
+    Some(PathBuf::from(path.to_string()).join("OpPhilon"))
+}
+
 fn default_data_root() -> PathBuf {
     if let Some(dir) = env::var_os("OPPHILON_DATA").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
@@ -65,11 +110,19 @@ fn default_data_root() -> PathBuf {
     if let Some(dir) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("OpPhilon");
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    if let Some(dir) = android_files_dir() {
+        return dir;
+    }
+    #[cfg(target_os = "ios")]
+    if let Some(dir) = ios_documents_dir() {
+        return dir;
+    }
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     if let Some(dir) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir).join("op-philon");
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home).join(".local/share/op-philon");
     }

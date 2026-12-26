@@ -34,6 +34,14 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6.4"
+objc2-foundation = "0.3.2"
+
 [features]
 # Public builds ignore a developer `assets/` folder and always use the writable
 # data root + user-imported AssetsPack, even when launched from a source tree.

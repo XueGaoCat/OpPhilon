@@ -10,10 +10,11 @@ struct Frame {
 }
 
 enum Packet {
-    // The mobile stub never decodes frames; the variant is only constructed on
-    // desktop where the Media Foundation backend runs.
+    // The mobile stub never decodes frames; these variants are only constructed
+    // on desktop where the Media Foundation backend runs.
     #[cfg_attr(not(windows), allow(dead_code))]
     Frame(Frame),
+    #[cfg_attr(not(windows), allow(dead_code))]
     Finished(Result<f32, String>),
 }
 
@@ -27,23 +28,36 @@ pub struct Video {
 
 impl Video {
     pub fn open(path: &str) -> Self {
-        // Limit both decoded and recycled buffers. Dropping a Video disconnects
-        // the receiver and wakes the worker even if playback was paused.
-        let (output, frames) = sync_channel(2);
-        let (recycle, pool) = sync_channel(4);
-        let path = path.to_owned();
-        let worker = std::thread::Builder::new()
-            .name("event-video".into())
-            .spawn(move || {
-                let result = decode(&path, &output, pool);
-                let _ = output.send(Packet::Finished(result));
-            });
-        Self {
-            frames,
-            recycle,
-            pending: None,
-            texture: None,
-            finish: worker.err().map(|e| Err(e.to_string())),
+        // Mobile has no Media Foundation decoder yet. Report the clip as
+        // finished immediately so chapter transitions keep moving instead of
+        // stalling on a decode error.
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            let (_output, frames) = sync_channel(1);
+            let (recycle, _pool) = sync_channel(1);
+            return Self { frames, recycle, pending: None, texture: None, finish: Some(Ok(0.0)) };
+        }
+        #[cfg(windows)]
+        {
+            // Limit both decoded and recycled buffers. Dropping a Video disconnects
+            // the receiver and wakes the worker even if playback was paused.
+            let (output, frames) = sync_channel(2);
+            let (recycle, pool) = sync_channel(4);
+            let path = path.to_owned();
+            let worker = std::thread::Builder::new()
+                .name("event-video".into())
+                .spawn(move || {
+                    let result = decode(&path, &output, pool);
+                    let _ = output.send(Packet::Finished(result));
+                });
+            Self {
+                frames,
+                recycle,
+                pending: None,
+                texture: None,
+                finish: worker.err().map(|e| Err(e.to_string())),
+            }
         }
     }
 
@@ -111,7 +125,10 @@ impl Video {
     }
 }
 
+// Mobile opens finish instantly in `Video::open`; the stub decoder is unused
+// there, but kept so the desktop binary still links a single code path.
 #[cfg(not(windows))]
+#[allow(dead_code)]
 fn decode(_: &str, _: &SyncSender<Packet>, _: Receiver<Vec<u8>>) -> Result<f32, String> {
     Err("剧情视频需要 Windows Media Foundation".into())
 }

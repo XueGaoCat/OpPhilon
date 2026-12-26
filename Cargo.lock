@@ -1164,7 +1164,11 @@ version = "0.1.0"
 dependencies = [
  "fontdue",
  "image 0.25.10",
+ "jni",
  "macroquad",
+ "ndk-context",
+ "objc2",
+ "objc2-foundation",
  "reqwest",
  "rfd",
  "rodio",

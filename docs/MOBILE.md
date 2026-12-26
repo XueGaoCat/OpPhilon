@@ -1,27 +1,28 @@
 # OpPhilon 移动端（Android / iOS）
 
-OpPhilon 基于 macroquad，桌面端已验证；移动端第一版已做到**交叉编译通过**，但仍有若干运行时能力需要在真机/CI 上继续补齐。此文档说明现状、构建方式和已知限制。
+OpPhilon 基于 macroquad，桌面端已验证。移动端已做到**交叉编译通过**，且核心可玩性能力（多点触控、数据目录、视频降级）已就位；仍需在真机/CI 上完成链接、签名和少量运行时打磨。
 
 ## 现状
 
 | 项目 | 状态 |
 | --- | --- |
-| iOS `aarch64-apple-ios` 编译 | ✅ `cargo check` 通过 |
-| Android `aarch64-linux-android` 编译 | ✅ `cargo check` 通过 |
+| iOS `aarch64-apple-ios` 编译 | ✅ `cargo check` 通过，零警告 |
+| Android `aarch64-linux-android` 编译 | ✅ `cargo check` 通过，零警告 |
+| 多指触控判定 | ✅ `play/input.rs` 已用 `touches()` 处理多点 Tap/Hold/Drag/Flick，鼠标与键盘作为回退 |
+| 数据目录 | ✅ Android 用 JNI `getExternalFilesDir`（回退 `getFilesDir`），iOS 用 `NSFileManager` 的 Documents 目录 |
+| 剧情视频 | ⚠️ 移动端无 Media Foundation，`Video::open` 立即报告完成，章节过场自动跳过不卡死 |
+| 在线谱面下载 | ❌ 第一版禁用（`reqwest` 为桌面专属），需导入本地 Phira 包 |
+| 文件对话框 | ⚠️ 移动端无原生文件选择，用拖放/共享；`pick_pack()` 返回 `None` |
 | Android APK | 需 NDK + cargo-apk，见 CI/脚本 |
-| iOS IPA | 需 macOS + Xcode，见 CI/脚本 |
-| 视频 | ❌ 剧情视频使用 Windows Media Foundation，移动端降级为跳过（返回错误） |
-| 在线谱面下载 | ❌ 第一版移动端禁用（`reqwest` 为桌面专属），需导入本地 Phira 包 |
-| 文件对话框 | ❌ 移动端无原生文件选择，使用拖放/共享或 `OPPHILON_DATA` |
-| 多指触控判定 | ❌ 桌面单指针逻辑尚未替换为 `touches()`，第一版仅单点 |
-| 数据目录 | 移动端需 `OPPHILON_DATA` 或后续接入 `ndk-context` / `objc2` 的可写目录 |
+| iOS IPA | 需 macOS + Xcode + 签名，见 CI/脚本 |
 
 ## 已做的平台隔离
 
-- `rfd`（文件对话框）改为仅桌面依赖，移动端 `pick_pack()` 返回 `None`。
-- `reqwest`（Phira 在线下载）改为仅桌面依赖；移动端 `phira::Client` 为 stub，接口不变，运行时提示「移动端暂不支持在线谱面」。
-- `windows` crate 的磁盘空间查询、Media Foundation 视频解码已由 `#[cfg(windows)]` 隔离；`windows_subsystem` 也已 `cfg_attr` 化。
-- `data_root` 的非 Windows 分支可编译，支持 `OPPHILON_DATA` 覆盖。
+- `rfd`（文件对话框）仅桌面依赖，移动端 `pick_pack()` 返回 `None`。
+- `reqwest`（Phira 在线下载）仅桌面依赖；移动端 `phira::Client` 为接口不变的 stub，运行时提示「移动端暂不支持在线谱面」。
+- `windows` crate 的磁盘空间查询、Media Foundation 视频解码由 `#[cfg(windows)]` 隔离；`windows_subsystem` 已 `cfg_attr` 化。
+- `default_data_root()`：`OPPHILON_DATA` 优先，Android 走 `ndk-context` + `jni`，iOS 走 `objc2-foundation`，桌面走 `LOCALAPPDATA` / XDG。
+- 剧情视频在非 Windows 平台 `Video::open` 直接以「已结束」状态返回，使用方无需改动即可继续过场。
 
 ## Android 构建
 
@@ -56,10 +57,19 @@ export ANDROID_NDK_HOME=/path/to/ndk
 
 推送到 GitHub 后即可在 Actions 页面下载 APK / IPA。
 
+## 一键推送
+
+```powershell
+# 首次先登录：gh auth login
+powershell -ExecutionPolicy Bypass -File tools\push_github.ps1
+```
+
+脚本会初始化仓库、提交改动、配置 `origin` 为 `XueGaoCat/OpPhilon` 并推送；仓库不存在时会尝试用 `gh repo create` 创建。
+
 ## 后续路线
 
-1. **触控**：用 `macroquad::touches()` 重写 `play/input.rs` 的判定，支持多点 Tap/Hold/Drag/Flick。
-2. **视频**：接入平台解码（AVFoundation / MediaCodec），或先用章节静帧降级。
-3. **数据目录**：Android 用 `ndk-context`，iOS 用 `objc2-foundation` 取 Documents 目录。
-4. **在线谱面**：为移动端选择平台网络栈后恢复 Phira 下载。
-5. **竖屏 UI**：为手机竖屏重排菜单（当前安全区居中，可滚动）。
+1. **真机验证**：在 Android/iOS 真机上跑多点触控判定与 HUD，校准触摸半径和判定手感。
+2. **视频**：接入平台解码（AVFoundation / MediaCodec）恢复剧情过场，当前为跳过。
+3. **在线谱面**：为移动端选择平台网络栈后恢复 Phira 下载。
+4. **竖屏 UI**：为手机竖屏重排菜单（当前安全区居中，可滚动）。
+5. **签名发布**：配置 Android keystore 与 iOS 开发者证书，产出可分发安装包。
