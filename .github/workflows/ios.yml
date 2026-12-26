@@ -9,6 +9,7 @@ on:
       - 'Cargo.lock'
       - 'src/**'
       - '!src/android_entry.rs'
+      - 'vendor/**'
       - 'public/**'
       - 'tools/build_ios.sh'
       - 'tools/ios_package.py'

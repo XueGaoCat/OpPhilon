@@ -53,6 +53,13 @@ block2 = "0.6"
 # data root + user-imported AssetsPack, even when launched from a source tree.
 public = []
 
+# Pin the exact Miniquad release used by macroquad and apply the local iOS touch
+# fix. The only behavioral change is that each UIKit callback now forwards the
+# changed touches set instead of all active touches, so lifting one finger no
+# longer reports Ended for every other finger.
+[patch.crates-io]
+miniquad = { path = "vendor/miniquad" }
+
 [profile.dev]
 opt-level = 1
 debug = 1

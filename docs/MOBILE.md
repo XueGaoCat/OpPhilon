@@ -76,4 +76,5 @@ bash tools/build_ios.sh
 - 看不到手动运行按钮时，确认两个工作流文件已进入默认分支，旧的 `mobile.yml` 已删除。
 - Android 报 `QuadNative JNI mismatch` 时，查看构建日志中缺失和多出的签名，对照锁定版本的 `QuadNative.java` 和 `src/android_entry.rs`。
 - iOS 找不到 SDK 时，先运行 `xcodebuild -version` 和 `xcrun --sdk iphoneos --show-sdk-path`。单独的 Command Line Tools 不含 iPhoneOS SDK。
+- 不要删除 `vendor/miniquad`：`Cargo.toml` 用 `[patch.crates-io]` 固定了本地 Miniquad，修正 iOS 触摸回调把阶段广播给所有活动手指的问题（详见 `vendor/miniquad/PATCH.md`）。升级 Miniquad 前先确认上游已改用 UIKit 的 `touches` 参数和正确的 `touchesCancelled:withEvent:` 选择器。
 - 两个工作流遇到构建失败、验证失败或产物缺失都会失败，互不阻塞。

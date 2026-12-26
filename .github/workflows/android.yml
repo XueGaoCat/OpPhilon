@@ -8,6 +8,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
+      - 'vendor/**'
       - 'public/**'
       - 'tools/build_android.sh'
       - 'tools/android_package.py'

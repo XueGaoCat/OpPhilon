@@ -1,7 +1,7 @@
 use super::{Kind, Note, State, chart::Pose};
 use crate::ui::point;
 use macroquad::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap,HashSet};
 
 pub(super) const PERFECT: f32 = 0.080;
 pub(super) const GOOD: f32 = 0.160;
@@ -11,6 +11,7 @@ const RADIUS: f32 = 1600. * 0.118125;
 #[derive(Default)]
 pub(super) struct Inputs {
     previous: HashMap<u64, (Vec2, f32)>,
+    active: HashSet<u64>,
 }
 
 #[derive(Default)]
@@ -83,6 +84,7 @@ impl Inputs {
         };
         let touches = touches();
         if touches.is_empty() {
+            self.active.clear();
             let (x, y) = mouse_position();
             for (id, button) in [(0, MouseButton::Left), (1, MouseButton::Right)] {
                 let pressed = is_mouse_button_pressed(button);
@@ -92,11 +94,23 @@ impl Inputs {
             }
         } else {
             // Ignore macroquad's synthetic mouse while real contacts exist.
+            let mut active = HashSet::new();
             for t in touches {
-                if !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                    pointer(t.id, point(t.position.x, t.position.y), t.phase == TouchPhase::Started);
+                if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    // A quick tap can start and end between two game frames.
+                    // Macroquad only retains the final (Ended) phase in that
+                    // case, so synthesize the press instead of losing the tap.
+                    if t.phase == TouchPhase::Ended && !self.active.contains(&t.id) {
+                        pointer(t.id, point(t.position.x, t.position.y), true);
+                    }
+                    continue;
                 }
+                let was_active = self.active.contains(&t.id);
+                active.insert(t.id);
+                pointer(t.id, point(t.position.x, t.position.y),
+                    t.phase == TouchPhase::Started && !was_active);
             }
+            self.active = active;
         }
         use KeyCode::*;
         for key in [A, S, D, F, J, K, L] {

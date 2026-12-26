@@ -146,6 +146,9 @@ pub fn mouse()->Vec2 {GESTURE.with_borrow(|g|g.last)}
 pub fn hover(x:f32,y:f32,w:f32,h:f32)->bool{ Rect::new(x,y,w,h).contains(mouse()) }
 #[derive(Default)]
 struct Gesture { start:Vec2, last:Vec2, moved:f32, consumed:bool, drag:Vec2, down:bool, pressed:bool, released:bool, valid:bool }
+// Fingers jitter more than a mouse. The canvas is scaled from 1600×900, so
+// 22 logical pixels is roughly 9–10 device points on a typical phone.
+const CLICK_SLOP:f32=if cfg!(any(target_os="android",target_os="ios")){22.}else{9.};
 impl Gesture {
     fn sample(&mut self,m:Vec2,down:bool,pressed:bool,released:bool) {
         self.consumed=false;
@@ -159,13 +162,13 @@ impl Gesture {
         if (down || released) && self.valid {
             let old=self.moved;
             self.moved=self.moved.max(self.start.distance(m));
-            if self.moved>9. {self.drag=m-if old<=9. {self.start}else{self.last};}
+            if self.moved>CLICK_SLOP {self.drag=m-if old<=CLICK_SLOP {self.start}else{self.last};}
         }
         if !down && !released{self.valid=false;}
         self.last=m;
     }
     fn click(&mut self,inside:impl Fn(Vec2)->bool)->bool{
-        if self.released && self.valid && !self.consumed && self.moved<=9. && inside(self.start) && inside(self.last) {
+        if self.released && self.valid && !self.consumed && self.moved<=CLICK_SLOP && inside(self.start) && inside(self.last) {
             self.consumed=true;true
         }else{false}
     }
