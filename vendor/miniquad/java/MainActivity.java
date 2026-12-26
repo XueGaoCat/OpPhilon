@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.Surface;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager.LayoutParams;
 import android.view.SurfaceView;
 import android.view.SurfaceHolder;
@@ -27,9 +28,13 @@ import android.content.ClipboardManager;
 
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import quad_native.QuadNative;
 
@@ -253,6 +258,7 @@ public class MainActivity extends Activity {
     //% MAIN_ACTIVITY_BODY
 
     private QuadSurface view;
+    private boolean fullScreenRequested = false;
 
     static {
         System.loadLibrary("LIBRARY_NAME");
@@ -322,6 +328,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     View decorView = getWindow().getDecorView();
+                    fullScreenRequested = fullscreen;
 
                     if (fullscreen) {
                         getWindow().setFlags(LayoutParams.FLAG_LAYOUT_NO_LIMITS, LayoutParams.FLAG_LAYOUT_NO_LIMITS);
@@ -330,21 +337,62 @@ public class MainActivity extends Activity {
                         }
                         if (Build.VERSION.SDK_INT >= 30) {
                             getWindow().setDecorFitsSystemWindows(false);
+                            WindowInsetsController controller = getWindow().getInsetsController();
+                            if (controller != null) {
+                                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                            }
+                            int uiOptions = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+                            decorView.setSystemUiVisibility(uiOptions);
                         } else {
                             int uiOptions = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
                             decorView.setSystemUiVisibility(uiOptions);
                         }
+                        excludeSystemGestures(decorView);
                     }
                     else {
                         if (Build.VERSION.SDK_INT >= 30) {
                             getWindow().setDecorFitsSystemWindows(true);
-                        } else {
-                          decorView.setSystemUiVisibility(0);
+                            WindowInsetsController controller = getWindow().getInsetsController();
+                            if (controller != null) {
+                                controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                            }
                         }
-
+                        decorView.setSystemUiVisibility(0);
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            decorView.setSystemGestureExclusionRects(new ArrayList<Rect>());
+                        }
                     }
                 }
             });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && fullScreenRequested) {
+            setFullScreen(true);
+        }
+    }
+
+    private void excludeSystemGestures(final View decorView) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        decorView.post(new Runnable() {
+            @Override
+            public void run() {
+                int width = decorView.getWidth();
+                int height = decorView.getHeight();
+                if (width <= 0 || height <= 0) return;
+                float density = getResources().getDisplayMetrics().density;
+                int edge = Math.min((int) (200 * density), Math.min(width, height) / 3);
+                List<Rect> rects = new ArrayList<>();
+                rects.add(new Rect(0, 0, width, edge));
+                rects.add(new Rect(0, height - edge, width, height));
+                rects.add(new Rect(0, 0, edge, height));
+                rects.add(new Rect(width - edge, 0, width, height));
+                decorView.setSystemGestureExclusionRects(rects);
+            }
+        });
     }
 
     public void showKeyboard(final boolean show) {

@@ -8,6 +8,12 @@ pub(super) const GOOD: f32 = 0.160;
 pub(super) const BAD: f32 = 0.200;
 const RADIUS: f32 = 1600. * 0.118125;
 
+/// Distance along the judge line's lane. On tall windows the pose axis is
+/// stretched to fill the viewport, so use its direction for hit testing.
+fn lane_distance(position: Vec2, target: Vec2, axis: Vec2) -> f32 {
+    (position - target).dot(axis.normalize_or_zero()).abs()
+}
+
 #[derive(Default)]
 pub(super) struct Inputs {
     previous: HashMap<u64, (Vec2, f32)>,
@@ -28,7 +34,7 @@ pub(super) struct Contact {
 impl Contact {
     pub fn distance(&self, note: &Note, pose: Pose) -> f32 {
         self.position
-            .map(|p| (p - pose.target(note.x)).dot(pose.axis).abs())
+            .map(|p| lane_distance(p, pose.target(note.x), pose.axis))
             .unwrap_or(0.)
     }
 
@@ -126,6 +132,21 @@ impl Inputs {
             }
         }
         contacts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_distance_ignores_stretched_axis_length() {
+        let target = vec2(800., 450.);
+        let vertical = vec2(0., 4. / 3.);
+        assert!((lane_distance(vec2(800., 460.), target, vertical) - 10.).abs() < 1e-4);
+        let rotated = vec2(1., 4. / 3.);
+        let point = target + rotated.normalize() * 10.;
+        assert!((lane_distance(point, target, rotated) - 10.).abs() < 1e-4);
     }
 }
 

@@ -6,7 +6,16 @@ use crate::{
     },
 };
 
-use std::{cell::RefCell, sync::mpsc, thread, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Mutex, OnceLock,
+    },
+    thread,
+    time::Duration,
+};
 
 pub use crate::native::gl::{self, *};
 
@@ -81,6 +90,29 @@ fn send_message(message: Message) {
         let mut tx = tx.borrow_mut();
         tx.as_mut().unwrap().send(message).unwrap();
     })
+}
+
+static NEXT_TOUCH_ID: AtomicU64 = AtomicU64::new(1);
+static TOUCH_IDS: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+
+fn touch_ids() -> &'static Mutex<HashMap<u64, u64>> {
+    TOUCH_IDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Android reuses pointer IDs aggressively (single touch is always ID 0).
+/// Give each gesture a monotonic ID so macroquad's active-touch cache and the
+/// game's Tap/Hold press detection never confuse two different presses.
+fn stable_touch_id(pointer: u64, phase: TouchPhase) -> Option<u64> {
+    let mut ids = touch_ids().lock().unwrap();
+    match phase {
+        TouchPhase::Started => {
+            let id = NEXT_TOUCH_ID.fetch_add(1, Ordering::Relaxed);
+            ids.insert(pointer, id);
+            Some(id)
+        }
+        TouchPhase::Moved => ids.get(&pointer).copied(),
+        TouchPhase::Ended | TouchPhase::Cancelled => ids.remove(&pointer),
+    }
 }
 
 pub static mut ACTIVITY: ndk_sys::jobject = std::ptr::null_mut();
@@ -634,9 +666,10 @@ extern "C" fn Java_quad_1native_QuadNative_surfaceOnTouch(
         x => panic!("Unsupported touch phase: {}", x),
     };
 
+    let Some(touch_id)=stable_touch_id(touch_id as u64,phase) else{return;};
     send_message(Message::Touch {
         phase,
-        touch_id: touch_id as _,
+        touch_id,
         x: x as f32,
         y: y as f32,
     });

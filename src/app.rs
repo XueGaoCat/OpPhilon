@@ -405,7 +405,8 @@ fn conf()->Conf {
     let public=cfg!(feature="public")||args.iter().any(|a|matches!(a.split('=').next(),Some("--public"|"--data-dir"|"--import"|"--pack")))||!local_assets_near();
     let (window_width,window_height)=requested_window().unwrap_or((1280,if args.iter().any(|a|a=="--tablet"){958}else{720}));
     Conf{window_title:if public{"OpPhilon  /  4.1.0  ·  Public".into()}else{"OpPhilon  /  4.1.0  ·  Local".into()},window_width:window_width as i32,window_height:window_height as i32,
-        window_resizable:true, high_dpi:false,sample_count:4,..Default::default()}
+        window_resizable:true, high_dpi:false,sample_count:4,
+        fullscreen:cfg!(target_os="android"),..Default::default()}
 }
 
 fn project_root(){
