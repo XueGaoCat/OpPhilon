@@ -17,6 +17,12 @@ mod saturn;
 mod settings;
 #[path = "skins_ui.rs"]
 mod skins_ui;
+#[path = "fonts_ui.rs"]
+mod fonts_ui;
+#[path = "file_picker.rs"]
+mod file_picker;
+#[path = "custom.rs"]
+mod custom;
 #[path = "stage.rs"]
 mod stage;
 #[path = "workshop.rs"]
@@ -36,7 +42,7 @@ use std::{fs,path::Path};
 #[derive(Copy,Clone,PartialEq,Eq,Debug)]
 enum Scene {
     Boot,Dsp,Splash(u8),Turn,Loading,Chapters,Songs,PhiraOnline,CourseStart,CourseEnd,
-    Settings,SkinsPage,Fix,Ready,Game,Pause,Countdown,Results,Event(u8),Movie(u8),
+    Settings,SkinsPage,FontsPage,Fix,Ready,Game,Pause,Countdown,Results,Event(u8),Movie(u8),
     Credits,SaturnBoot,Saturn,Replay,Black,Menu,
     Ch8,Ch9,Ch9P2,Ch9Fake,Puzzle,Deduct,DeductEnd,DsIntro,
 }
@@ -53,6 +59,8 @@ struct App {
     workshop:workshop::Browser,
     settings:Settings,
     skins:skins_ui::Skins,
+    fonts:fonts_ui::FontMenu,
+    imports:custom::Imports,
     caps:caps::Caps,
     stage:Stage,
     saturn:saturn::Saturn,
@@ -73,14 +81,25 @@ struct App {
     id_until:f64,
     rehearsal:Option<Profile>,
     wipe:Option<Snapshot>,
+    packs:Vec<std::path::PathBuf>,
 }
 impl App {
     fn new(mut db:Data,gallery:bool,smoke:bool,muted:bool)->Self{
         let temporary=gallery||smoke;
         if !temporary{
             for s in crate::phira::Depot::default().songs(){db.add_phira(s);}
+            for s in crate::phira::Depot::custom().songs(){db.add_custom(s);}
         }
         let mut cfg=if temporary{Profile::default()}else{Profile::load(&db)};
+        if temporary{cfg.restore_selection(&db);}
+        let font_error=match crate::typeface::Family::load(&cfg.font){
+            Ok(family)=>{ui::set_font(family);None}
+            Err(e)=>{
+                cfg.font=crate::typeface::NOTO.into();
+                ui::set_font(crate::typeface::Family::noto());
+                Some(e)
+            }
+        };
         let skin_error=crate::skin::activate(cfg.skin.as_deref()).err();
         if skin_error.is_some(){cfg.skin=None;}
         let rks=cfg.rks(&db.songs);
@@ -89,21 +108,37 @@ impl App {
         if !audio.available() && cfg.buffer!=0 { audio.reopen(0); }
         let intro_tip=rand::gen_range(0,db.tips.len());
         Self {db,cfg,rks,lib,audio,scene:Boot,entered:get_time(),page_time:0.,workshop:Default::default(),
-            toast:skin_error.map(|e|(format!("已切回默认材质：{e}"),get_time()+10.)),skins:Default::default(),settings:Settings::default(),caps:caps::Caps::default(),stage:Stage::default(),saturn:saturn::Saturn::default(),
+            toast:font_error.map(|e|format!("已切回 Noto Sans SC。{e}"))
+                .or_else(||skin_error.map(|e|format!("已切回默认材质。{e}")))
+                .map(|text|(text,get_time()+10.)),skins:Default::default(),settings:Settings::default(),caps:caps::Caps::default(),stage:Stage::default(),saturn:saturn::Saturn::default(),
+            fonts:Default::default(),imports:Default::default(),
             credits_pos:-1.,hold:0.,video:None,intro_tip,quit:false,gallery,full:false,return_to:Chapters,loading_to:Chapters,
-            story_tools:false,id_until:0.,loading_image:0,rehearsal:None,temporary,event_return:Replay,wipe:None}
+            story_tools:false,id_until:0.,loading_image:0,rehearsal:None,temporary,event_return:Replay,wipe:None,packs:vec![]}
     }
     fn save(&mut self){
-        if self.temporary||self.rehearsal.is_some() {return;}
+        if let Err(e)=self.try_save(){self.notice(format!("保存失败  {e}"));}
+    }
+    fn try_save(&mut self)->std::io::Result<()>{
+        if self.temporary||self.rehearsal.is_some() {return Ok(());}
         self.cfg.chapter=self.lib.chapter;
         self.cfg.last_song=self.lib.song;
         self.cfg.chapter_image.clone_from(&self.db.chapters[self.lib.chapter].image);
         self.cfg.last_song_id.clone_from(&self.db.songs[self.lib.song].id);
+        self.cfg.background_id.clone_from(&self.db.songs[self.cfg.background].id);
         self.cfg.order=self.lib.order;self.cfg.reverse=self.lib.reverse;
         self.cfg.difficulty=self.db.songs[self.lib.song].charts[self.lib.diff].key_name().to_owned();
-        if let Err(e)=self.cfg.save(){self.notice(format!("保存失败  {e}"));}
+        self.cfg.save()
     }
     fn notice(&mut self,s:impl Into<String>){self.toast=Some((s.into(),get_time()+3.));}
+    fn choose_packs(&mut self){
+        if Path::new("src/app.rs").is_file() && Path::new("Cargo.toml").is_file(){
+            self.notice("开发版直接使用本地素材。请在 Public 版中导入分包。");return;
+        }
+        self.packs=crate::assets_pack::pick_packs();
+        if self.packs.is_empty() && cfg!(any(target_os="android",target_os="ios")){
+            self.notice("请将底包或章节包放入应用数据目录下的 Packs 文件夹。");
+        }
+    }
     fn sound(&self,name:&str){self.audio.fx(name,self.cfg.effects);}
     // The wave crosses scene changes continuously. Snapshot mode fixes its phase.
     fn grid_time(&self)->f32{if self.gallery{self.page_time}else{get_time() as f32}}
@@ -143,11 +178,13 @@ impl App {
             Loading=>{
                 self.intro_tip=rand::gen_range(0,self.db.tips.len());
                 let all=&self.db.chapters[0].members;
-                self.loading_image=all[rand::gen_range(0,all.len())];
+                self.loading_image=if all.is_empty(){self.db.find("Introduction")}else{all[rand::gen_range(0,all.len())]};
             }
             Songs=>{ self.lib.last_move=get_time()-0.24;self.lib.preview=None;self.lib.detail=false; },
             Settings=>{
                 self.settings.calibrate=self.settings.tab==0;
+                self.settings.calibration_marks.clear();
+                self.settings.last_phase=None;
                 self.audio.bgm(if self.settings.calibrate{"Calibration"}else{"ChapterSelect0"});
             }
             Credits=>{self.credits_pos=-1.;self.audio.bgm("AboutUs0");}
@@ -183,27 +220,37 @@ impl App {
         self.id_until=if get_time()<self.id_until{0.}else{get_time()+3.5};
         self.sound("Tap1");
     }
-    fn profile(&self)->bool{
+    fn profile(&self)->bool{self.profile_scaled(W/1920.)}
+    fn profile_scaled(&self,u:f32)->bool{
         let name=if self.id_until>get_time(){"ID  LOCAL"}else{&self.cfg.name};
-        let width=(name.chars().map(|v|if v.is_ascii(){22.}else{38.}).sum::<f32>()+85.).clamp(188.,462.);
-        let right=ui::canvas_right();
-        let bar=Plate::top(right-228.-width,top()+25.,width+268.,87.5);
-        bar.fill(a(BLACK,0.94));
-        bar.col(0.,width-8.).caption(name,39.,WHITE);
-        let avatar=Plate::top(right-229.,top()+19.,148.2,100.);
-        avatar.shadow(13.,0.70);
+        let width=(text_width(name,48.*u)+78.*u).clamp(224.*u,554.*u);
+        let (x,y)=(ui::canvas_right(),top());
+        let bar=Plate::top(x-276.*u-width,y+30.*u,width+323.*u,105.*u);
+        bar.fill(BLACK);
+        middle(name,bar.x+width*0.5+3.*u,bar.cy()+u,48.*u,width-45.*u,WHITE);
+        let avatar=Plate::top(x-276.3*u,y+22.5*u,210.*u-slant(120.*u),120.*u);
+        avatar.shadow(23.*u,0.66);
         avatar.cover(&self.db.avatars[self.cfg.avatar],WHITE);
         if self.cfg.challenge>0 {
-            let badge=Plate::new(right-75.,top()+37.,54.,30.);
-            badge.fill(color_u8!(112,52,28,244));badge.caption(&self.cfg.challenge_level.to_string(),27.,WHITE);
+            let (cx,cy)=(x-57.*u,y+61.*u);
+            let tint=stage::course_rank(self.cfg.challenge).1;
+            for i in 1..=8 {
+                let r=i as f32*u;
+                Plate::new(cx-24.*u-2.*r,cy-8.*u-2.*r,48.*u+4.*r,20.*u+4.*r).fill(a(WHITE,0.018));
+            }
+            let badge=Plate::new(cx-30.*u,y+58.*u,60.*u,21.6*u);
+            badge.fill(a(tint,0.32));
+            for dx in [0.,badge.w-2.6*u]{badge.col(dx,2.6*u).fill(tint);}
+            middle(&self.cfg.challenge_level.to_string(),cx,cy,36.*u,55.*u,WHITE);
         }
-        let rks=Plate::top(right-99.,top()+79.,96.,26.7);
+        let rks=Plate::top(x-115.*u,y+95.*u,111.4*u,32.*u);
         rks.fill(WHITE);
-        rks.caption(&format!("{:.2}",self.rks),23.,INK);
+        rks.caption(&format!("{:.2}",self.rks),30.*u,INK);
         bar.clicked()||avatar.clicked()
     }
     fn draw(&mut self){
         self.poll_install();
+        if self.local_import(){return;}
         let t=self.page_time;
         let drawn=self.scene;
         if key(KeyCode::F11){ self.full=!self.full;set_fullscreen(self.full); }
@@ -251,6 +298,7 @@ impl App {
             CourseEnd=>self.course_end(),
             Settings=>self.settings_screen(),
             SkinsPage=>self.skin_screen(),
+            FontsPage=>self.font_screen(),
             Fix=>self.fix(),
             Credits=>self.credits(),
             Event(27)=>self.df_event(),
@@ -354,7 +402,7 @@ fn local_assets_near() -> bool {
 }
 fn conf()->Conf {
     let args=std::env::args().collect::<Vec<_>>();
-    let public=cfg!(feature="public")||args.iter().any(|a|a=="--public"||a=="--data-dir"||a.starts_with("--data-dir="))||!local_assets_near();
+    let public=cfg!(feature="public")||args.iter().any(|a|matches!(a.split('=').next(),Some("--public"|"--data-dir"|"--import"|"--pack")))||!local_assets_near();
     let (window_width,window_height)=requested_window().unwrap_or((1280,if args.iter().any(|a|a=="--tablet"){958}else{720}));
     Conf{window_title:if public{"OpPhilon  /  4.1.0  ·  Public".into()}else{"OpPhilon  /  4.1.0  ·  Local".into()},window_width:window_width as i32,window_height:window_height as i32,
         window_resizable:true, high_dpi:false,sample_count:4,..Default::default()}
@@ -380,7 +428,6 @@ async fn run_app(){
     let gallery=args.iter().any(|x|x=="--gallery");
     let check_phira=args.iter().any(|x|x=="--phira-check");
     let smoke=args.iter().any(|x|x=="--smoke");
-    if smoke{check::begin_log();}
     let mute=args.iter().any(|x|x=="--mute");
     let scene=args.windows(2).find(|w|w[0]=="--scene").and_then(|w|w[1].parse::<u8>().ok());
     // Public builds carry no game assets. A developer checkout with
@@ -391,13 +438,13 @@ async fn run_app(){
         Ok(runtime)=>runtime,
         Err(e)=>{eprintln!("{e}");return;}
     };
-    let mut pending=runtime.pending_pack.clone();
+    if smoke{check::begin_log();}
     if runtime.needs_pack {
         if gallery||smoke||check_phira {
             eprintln!("AssetsPack required: run the app without --gallery/--smoke and import a pack first (data root: {})",runtime.root.display());
             return;
         }
-        if !crate::assets_pack::import_screen(&runtime,pending.take(),None).await{return;}
+        if !crate::assets_pack::import_screen(&runtime,runtime.pending.clone(),None).await{return;}
     }
     let data=loop{
         match Data::load(){
@@ -406,7 +453,7 @@ async fn run_app(){
                 eprintln!("{e}");
                 if smoke{panic!("Failed to read development assets: {e}");}
                 if gallery||check_phira{return;}
-                if crate::assets_pack::import_screen(&runtime,pending.take(),Some(e)).await{continue;}
+                if crate::assets_pack::import_screen(&runtime,vec![],Some(e)).await{continue;}
                 return;
             }
         }
@@ -442,10 +489,30 @@ async fn run_app(){
             app.save();break;
         }
         next_frame().await;
+        if !app.packs.is_empty(){
+            let files=std::mem::take(&mut app.packs);
+            if let Err(e)=app.try_save(){app.notice(format!("无法保存进度，已暂停导入  {e}"));continue;}
+            let (story,full)=(app.story_tools,app.full);
+            // Release open music, videos and textures before switching packs.
+            drop(app);
+            ui::reset_assets();
+            if !crate::assets_pack::import_screen(&runtime,files,None).await{return;}
+            let db=loop{
+                match Data::load(){
+                    Ok(data)=>break data,
+                    Err(e)=>if !crate::assets_pack::import_screen(&runtime,vec![],Some(e)).await{return;},
+                }
+            };
+            app=App::new(db,false,false,mute);
+            app.story_tools=story;
+            app.full=full;
+            app.go(Chapters);
+            cancel_pointer();
+        }
     }
 }
 fn screenshot(name:&str) {
     if fs::create_dir_all("preview").is_ok() {
-        get_screen_data().export_png(&format!("preview/{name}.png"));
+        ui::opaque_frame().export_png(&format!("preview/{name}.png"));
     }
 }

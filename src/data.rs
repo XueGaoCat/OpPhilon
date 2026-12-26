@@ -1,6 +1,14 @@
 use crate::play::Stats;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::{BTreeMap,BTreeSet}, fs, io, path::Path};
+use std::{collections::HashMap, sync::{LazyLock,RwLock}};
+
+pub const CUSTOM:&str="Custom";
+static CHAPTER_MEDIA:LazyLock<RwLock<HashMap<String,String>>>=LazyLock::new(Default::default);
+
+pub fn media_path(path:&str)->String{
+    CHAPTER_MEDIA.read().unwrap().get(path).cloned().unwrap_or_else(||path.into())
+}
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Chart {
@@ -25,7 +33,7 @@ pub struct Chart {
 }
 impl Chart {
     pub fn key_name(&self)->&str{
-        match self.source.as_str(){"LY"=>"LY","Phira"=>"Phira",_=>&self.difficulty}
+        match self.source.as_str(){"LY"=>"LY","Phira"=>"Phira",CUSTOM=>CUSTOM,_=>&self.difficulty}
     }
     pub fn short_name(&self)->&str{
         if self.difficulty=="Legacy"{"LY"}else{&self.difficulty}
@@ -69,6 +77,10 @@ pub struct FileEntry{
 pub struct Chapter{
     pub name:String, pub subtitle:String, pub image:String, pub members:Vec<usize>,
 }
+impl Chapter{
+    pub fn community(&self)->bool{matches!(self.image.as_str(),"Phira"|CUSTOM)}
+    pub fn missing(&self)->bool{self.members.is_empty()&&!self.community()}
+}
 pub struct Data {
     pub songs:Vec<Song>, pub chapters:Vec<Chapter>, pub files:Vec<FileEntry>,
     pub tips:Vec<String>,pub credits:Vec<String>,pub avatars:Vec<String>,pub licenses:String,
@@ -84,7 +96,9 @@ fn load<T:DeserializeOwned>(name:&str)->Result<T,String>{
 impl Data {
     pub fn load()->Result<Self,String>{
         let mut songs:Vec<Song>=load("catalog")?;
-        let original_songs=songs.len();
+        let mounted=crate::assets_pack::chapters::mount(Path::new("."),&mut songs)?;
+        let original_songs=mounted.originals;
+        let split=!mounted.labels.is_empty();
         if Path::new("assets/extra/catalog.json").is_file(){
             let extra:Imported=load("extra/catalog")?;
             for add in extra.legacy {
@@ -99,11 +113,9 @@ impl Data {
         }
         let mut chapters=vec![Chapter{image:"AllSong".into(),name:"全部曲目".into(),subtitle:"Phigros".into(),members:Vec::new()}];
         let mut groups=BTreeMap::<String,usize>::new();
-        for (i,s) in songs.iter().enumerate() {
-            if s.charts.is_empty() {return Err(format!("{} 缺少谱面",s.title));}
-            if s.chapter=="Introduction" {continue;}
-            let idx=*groups.entry(s.chapter.clone()).or_insert_with(||{
-                let (name,sub)=match s.chapter.as_str(){
+        let mut add_group=|id:&str,label:&str|{
+            *groups.entry(id.to_string()).or_insert_with(||{
+                let (name,sub)=match id{
                     "ExtraSP"=>("特殊难度 精选集","Special"),
                     "ExtraDL"=>("已删除曲目","Deleted"),
                     "Single"=>("单曲精选集","Single"),
@@ -118,19 +130,29 @@ impl Data {
                     "SideStory3"=>("盗乐行","支线章节三"),
                     "SideStory4"=>("无相乡","支线章节四"),
                     "Camellia"=>("かめりあ","精选集"),
-                    _=>(s.chapter_label.as_str(),"额外章节"),
+                    _=>(label,"额外章节"),
                 };
-                let image=if s.chapter=="MainStory8" {"MainStory8_2"} else {&s.chapter};
+                let image=if id=="MainStory8" {"MainStory8_2"} else {id};
                 chapters.push(Chapter{image:image.into(),name:name.into(),subtitle:sub.into(),members:vec![]});
                 chapters.len()-1
-            });
+            })
+        };
+        for (id,label) in &mounted.labels {add_group(id,label);}
+        for s in &songs{
+            if s.charts.is_empty() {return Err(format!("{} 缺少谱面",s.title));}
+            if s.chapter!="Introduction" {add_group(&s.chapter,&s.chapter_label);}
+        }
+        for (i,s) in songs.iter().enumerate() {
+            if s.chapter=="Introduction" {continue;}
+            let idx=groups[&s.chapter];
             chapters[idx].members.push(i);chapters[0].members.push(i);
         }
-        if chapters[0].members.is_empty(){return Err("没有可播放的曲目".into())}
+        if !split&&chapters[0].members.is_empty(){return Err("没有可播放的曲目".into())}
         // Keep the numerical indices used by the original song files and
         // saves. Reorder only the cards after grouping has finished.
         chapters.push(Chapter{image:crate::phira::CHAPTER.into(),name:"Phira 精选集".into(),subtitle:"Phira".into(),members:vec![]});
-        chapters[1..].sort_by_key(|c|match c.image.as_str(){"ExtraSP"=>0,"ExtraDL"=>1,"Phira"=>2,_=>3});
+        chapters.push(Chapter{image:CUSTOM.into(),name:"自定义谱面".into(),subtitle:"Custom".into(),members:vec![]});
+        chapters[1..].sort_by_key(|c|match c.image.as_str(){"ExtraSP"=>0,"ExtraDL"=>1,"Phira"=>2,CUSTOM=>3,_=>4});
         if Path::new("assets/song_order.json").is_file(){
             let ids:Vec<String>=load("song_order")?;
             let order=ids.iter().enumerate().map(|(i,id)|(id.as_str(),i)).collect::<BTreeMap<_,_>>();
@@ -140,6 +162,7 @@ impl Data {
                 "MainStoryLegacy"=>0,"Single"=>2,_=>1
             });
         }
+        *CHAPTER_MEDIA.write().unwrap()=mounted.media;
         Ok(Self{songs,chapters,original_songs,files:load("collection")?,tips:load("tips")?,
             credits:load("credits")?,avatars:load("avatars")?,
             licenses:fs::read_to_string("assets/licenses.txt").unwrap_or_default()})
@@ -151,12 +174,20 @@ impl Data {
     pub fn phira(&self)->usize{
         self.chapters.iter().position(|c|c.image==crate::phira::CHAPTER).expect("Phira chapter")
     }
+    pub fn custom(&self)->usize{
+        self.chapters.iter().position(|c|c.image==CUSTOM).expect("Custom chapter")
+    }
     pub fn local_song_count(&self)->usize{
-        self.songs.len()-self.chapters[self.phira()].members.len()
+        self.songs.len()-self.chapters.iter().filter(|c|c.community()).map(|c|c.members.len()).sum::<usize>()
     }
     // Keep community scores, backgrounds and the challenge pool independent.
     pub fn add_phira(&mut self,song:Song)->usize{
-        let index=self.phira();
+        self.add_community(self.phira(),song)
+    }
+    pub fn add_custom(&mut self,song:Song)->usize{
+        self.add_community(self.custom(),song)
+    }
+    fn add_community(&mut self,index:usize,song:Song)->usize{
         let ids=&mut self.chapters[index].members;
         if let Some(&old)=ids.iter().find(|&&i|self.songs[i].id==song.id){return old;}
         let id=self.songs.len();
@@ -173,8 +204,9 @@ pub struct Profile{
     pub dim:f32,pub fx:bool,pub show_acc:bool,pub show_info:bool,pub mirror:bool,
     pub hit_style:crate::play::HitStyle,
     pub skin:Option<String>,
+    pub font:String,
     pub buffer:u32,pub chapter:usize,pub last_song:usize,pub difficulty:String,pub plays:u32,
-    pub chapter_image:String,pub last_song_id:String,
+    pub chapter_image:String,pub last_song_id:String,pub background_id:String,
     pub records:BTreeMap<String,Stats>,pub challenge:u32,pub challenge_level:u32,
     pub order:usize,pub reverse:bool,
     pub hit_enabled:bool,pub highlight:bool,pub fc_indicator:bool,pub low_res:bool,
@@ -184,9 +216,9 @@ impl Default for Profile {
     fn default()->Self{
         Self{name:"Pigeon".into(),bio:"".into(),avatar:30,background:0,splash:4,music:0.6,effects:0.6,hits:0.7,
             offset:0.,scale:1.,dim:0.59,fx:true,show_acc:false,show_info:true,mirror:false,buffer:0,
-            hit_style:Default::default(),skin:None,
+            hit_style:Default::default(),skin:None,font:crate::typeface::NOTO.into(),
             chapter:0,last_song:143,difficulty:"IN".into(),plays:0,records:BTreeMap::new(),challenge:0,challenge_level:0,
-            chapter_image:String::new(),last_song_id:String::new(),
+            chapter_image:String::new(),last_song_id:String::new(),background_id:String::new(),
             order:0,reverse:false,hit_enabled:true,highlight:true,fc_indicator:true,low_res:false,
             read_files:BTreeSet::new(),viewed_art:BTreeSet::new()}
     }
@@ -195,18 +227,19 @@ impl Profile {
     pub fn load(data:&Data)->Self {
         let mut me:Self=fs::read("save/profile.json").ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
         me.avatar=me.avatar.min(data.avatars.len().saturating_sub(1));
-        me.background=me.background.min(data.local_song_count()-1);
+        me.background=data.songs[..data.local_song_count()].iter().position(|s|s.id==me.background_id)
+            .unwrap_or_else(||me.background.min(data.local_song_count().saturating_sub(1)));
         me.restore_selection(data);
         me.splash=me.splash.clamp(2,4);
         me
     }
-    fn restore_selection(&mut self,data:&Data){
+    pub(crate) fn restore_selection(&mut self,data:&Data){
         self.last_song=data.songs.iter().position(|s|s.id==self.last_song_id)
             .or_else(||(self.last_song<data.original_songs).then_some(self.last_song))
             .unwrap_or_else(||data.find("Glaciaxion"));
         let chapter=if self.chapter_image.is_empty(){
             // Saves written before the two imported collections held only an index.
-            data.chapters.iter().enumerate().filter(|(_,c)|!matches!(c.image.as_str(),"ExtraSP"|"ExtraDL"|"Phira"))
+            data.chapters.iter().enumerate().filter(|(_,c)|!c.community()&&!matches!(c.image.as_str(),"ExtraSP"|"ExtraDL"))
                 .nth(self.chapter).map(|(i,_)|i)
         }else{data.chapters.iter().position(|c|c.image==self.chapter_image)};
         self.chapter=chapter.unwrap_or(0);
@@ -227,7 +260,7 @@ impl Profile {
     pub fn rks(&self,songs:&[Song])->f32 {
         let (mut ranks,mut phis)=(vec![],vec![]);
         for s in songs {
-            if matches!(s.chapter.as_str(),"Introduction"|"Phira"){continue}
+            if matches!(s.chapter.as_str(),"Introduction"|"Phira"|CUSTOM){continue}
             for (i,c) in s.charts.iter().enumerate(){
                 if !matches!(c.difficulty.as_str(),"EZ"|"HD"|"IN"|"AT"){continue}
                 let b=self.best(s,i);
@@ -247,6 +280,7 @@ pub fn grade(s:Stats)->&'static str{
 }
 
 pub fn resolve_audio(path:&str)->String{
+    if path.starts_with("assets/video/") || path.starts_with("assets/sfx/"){return media_path(path)}
     if let (Some(base),Some(name))=(std::env::var_os("PHIGROS_ASSETS"),Path::new(path).file_name())
         && path.contains("/AudioClip/") {
         return Path::new(&base).join("AudioClip").join(name).to_string_lossy().into_owned()

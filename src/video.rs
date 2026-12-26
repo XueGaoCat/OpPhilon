@@ -64,7 +64,7 @@ impl Video {
             // the receiver and wakes the worker even if playback was paused.
             let (output, frames) = sync_channel(2);
             let (recycle, pool) = sync_channel(4);
-            let path = path.to_owned();
+            let path = crate::data::media_path(path);
             let worker = std::thread::Builder::new()
                 .name("event-video".into())
                 .spawn(move || {

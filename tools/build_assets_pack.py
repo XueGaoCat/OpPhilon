@@ -1,13 +1,9 @@
-"""Build a self-contained OpPhilon AssetsPack.
-
-The pack contains the complete assets/ tree plus any audio files referenced by
-the catalog. External paths (for example D:/Phigros/AudioClip/...) are copied
-into the pack and rewritten to assets/audio/..., so the importing app never
-needs the developer's original Phigros installation.
+"""Build a mandatory base pack and one independent ZIP per chapter.
 
 Usage:
-    python tools/build_assets_pack.py --out dist/OpPhilon-AssetsPack-4.1.0.zip
-    python tools/build_assets_pack.py --phigros D:/Phigros --out ...
+    python tools/build_assets_pack.py --charts D:/Charts
+    python tools/build_assets_pack.py --from-pack dist/OpPhilon-AssetsPack-4.1.0.zip
+    python tools/build_assets_pack.py --out full.zip  # legacy single ZIP
 """
 from __future__ import annotations
 
@@ -152,7 +148,16 @@ def manifest_for(name: str, version: str, game: str, author: str, description: s
     }
 
 
-def build(args) -> Path:
+def build(args):
+    from pack_chapters import from_archive
+    if args.from_pack:
+        if args.charts or args.out:
+            raise ValueError("--from-pack 只用于拆分已有整包，请用 --out-dir 指定输出目录")
+        with zipfile.ZipFile(args.from_pack) as archive:
+            manifest, entries = from_archive(archive)
+            args.version = manifest.get("version", args.version)
+            args.game = manifest.get("game", args.game)
+            return write_split(args, entries)
     root = Path(args.root).resolve()
     assets = (root / args.assets).resolve()
     if not (assets / "catalog.json").is_file():
@@ -164,6 +169,29 @@ def build(args) -> Path:
         entries = collect(builder, Path(args.charts))
     else:
         entries = builder.collect_assets()
+        if phigros:
+            from charts_pack import system_audio
+            system_audio(builder, entries)
+    if args.out:
+        return write_pack(args, entries, Path(args.out).resolve())
+    return write_split(args, entries)
+
+
+def write_split(args, entries):
+    from pack_chapters import split
+    directory = Path(args.out_dir).resolve()
+    if not args.version or any(c in args.version for c in "/\\:"):
+        raise ValueError("无效的资源包版本号")
+    parts = split(entries, args.version, args.game)
+    result = []
+    for chapter, label, files in parts:
+        name = f"OpPhilon-AssetsPack-{chapter or 'Base'}-{args.version}.zip"
+        result.append(write_pack(args, files, directory / name, label, chapter))
+    print(f"已生成必备底包和 {len(parts)-1} 个章节包。")
+    return result
+
+
+def write_pack(args, entries, out, label=None, chapter=None) -> Path:
     total_assets = sum(
         len(value) if isinstance(value, bytes) else value.stat().st_size if isinstance(value, Path) else value.size for value in entries.values()
     )
@@ -171,7 +199,10 @@ def build(args) -> Path:
         args.name, args.version, args.game, args.author, args.description,
         len(entries), total_assets,
     )
-    out = Path(args.out).resolve()
+    if label is not None:
+        manifest.update(format=2, kind="chapter" if chapter else "base",
+                        chapter=chapter or "", name=f"{args.name} · {label}",
+                        description=f"章节包 · {label}" if chapter else "必备底包 · 公共资源与教学")
     out.parent.mkdir(parents=True, exist_ok=True)
     temp = out.with_suffix(out.suffix + ".part")
     if temp.exists():
@@ -215,7 +246,9 @@ def main():
     parser.add_argument("--root", default=str(ROOT), help="project root containing assets/")
     parser.add_argument("--assets", default="assets", help="assets directory relative to root")
     parser.add_argument("--phigros", default="D:/Phigros", help="fallback root for external AudioClip files; empty to disable")
-    parser.add_argument("--out", default=str(ROOT / "dist" / "OpPhilon-AssetsPack-4.1.0.zip"))
+    parser.add_argument("--from-pack", help="split a previously built full ZIP without re-encoding assets")
+    parser.add_argument("--out-dir", default=str(ROOT / "dist" / "AssetsPacks"))
+    parser.add_argument("--out", help="write a single legacy full ZIP instead of split packs")
     parser.add_argument("--name", default="OpPhilon AssetsPack")
     parser.add_argument("--version", default="4.1.0")
     parser.add_argument("--game", default="4.1.0")

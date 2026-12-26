@@ -7,6 +7,7 @@ use rodio::{Decoder,Source};
 use serde::{Deserialize,Serialize};
 use std::{fs::{self,File},io::{Cursor,Read,Seek},path::{Path,PathBuf},sync::atomic::{AtomicU64,Ordering}};
 use zip::ZipArchive;
+mod local;
 
 const MIB:u64=1<<20;
 const MUSIC:&[&str]=&["mp3","ogg","wav","m4a","mp4","flac","aac"];
@@ -35,12 +36,16 @@ pub(super) fn jpeg(source:&DynamicImage,w:u32,h:u32)->Result<Vec<u8>,String>{
 #[serde(default,rename_all="camelCase")]
 struct Info{
     chart:String,
+    #[serde(alias="song")]
     music:String,
+    #[serde(alias="picture",alias="image",alias="background")]
     illustration:String,
     preview_start:Option<f32>,
     preview_end:Option<f32>,
     offset:Option<f32>,
     use_rpe_170_speed:Option<bool>,
+    #[serde(flatten)]
+    tags:std::collections::BTreeMap<String,serde_yaml::Value>,
 }
 impl Info{
     fn plain(s:&str)->Self{
@@ -51,10 +56,12 @@ impl Info{
             match k.trim().to_ascii_lowercase().as_str(){
                 "chart"=>info.chart=v.into(),
                 "music"|"song"=>info.music=v.into(),
-                "picture"|"illustration"|"image"=>info.illustration=v.into(),
+                "picture"|"illustration"|"image"|"background"=>info.illustration=v.into(),
                 "previewstart"=>info.preview_start=v.parse().ok(),
                 "previewend"=>info.preview_end=v.parse().ok(),
-                _=>{}
+                "offset"=>info.offset=v.parse().ok(),
+                "userpe170speed"=>info.use_rpe_170_speed=v.parse().ok(),
+                key=>{info.tags.insert(key.into(),serde_yaml::Value::String(v.into()));}
             }
         }
         info
@@ -177,6 +184,7 @@ struct Installed{
     end:f32,
     offset:f32,
     #[serde(default)] speed_170:bool,
+    #[serde(default,skip_serializing_if="Option::is_none")] local_key:Option<String>,
 }
 impl Installed{
     fn song(&self,dir:&Path)->Option<Song>{
@@ -186,13 +194,14 @@ impl Installed{
             path.is_file().then(||path.to_string_lossy().replace('\\',"/"))
         };
         let e=&self.entry;
+        let chapter=if self.local_key.is_some(){crate::data::CUSTOM}else{super::CHAPTER};
         Some(Song{
-            id:e.song_id(),title:e.name.clone(),composer:e.composer.clone(),illustrator:e.illustrator.clone(),
-            chapter:super::CHAPTER.into(),chapter_label:"Phira".into(),
+            id:format!("{chapter}.{}",e.id),title:e.name.clone(),composer:e.composer.clone(),illustrator:e.illustrator.clone(),
+            chapter:chapter.into(),chapter_label:chapter.into(),
             cover:file("cover.jpg")?,thumb:file("thumb.jpg")?,blur:file("blur.jpg")?,
             audio:file(&format!("track.{}",self.audio))?,preview_start:self.start,preview_end:self.end,
             charts:vec![Chart{difficulty:e.difficulty_label(),level:e.difficulty,charter:e.charter.clone(),
-                path:file("chart.dat")?,source:super::CHAPTER.into(),format:self.format.clone(),notes:self.notes,
+                path:file("chart.dat")?,source:chapter.into(),format:self.format.clone(),notes:self.notes,
                 audio:None,cover:None,blur:None,offset:self.offset,speed_170:self.speed_170}],
             variants:vec![],
         })
@@ -209,6 +218,7 @@ impl Default for Depot{
     fn default()->Self{Self::at("save/phira")}
 }
 impl Depot {
+    pub fn custom()->Self{Self::at("save/charts")}
     pub fn at(root:impl Into<PathBuf>)->Self{Self(root.into())}
     pub fn songs(&self)->Vec<Song>{
         let Ok(dirs)=fs::read_dir(&self.0) else{return Vec::new();};
@@ -230,31 +240,53 @@ impl Depot {
         let mut entry=entry.clone();entry.clean();
         if entry.id==0{return Err("谱面 ID 无效".into());}
         fs::create_dir_all(&self.0).map_err(|_|"无法创建 Phira 下载目录")?;
-        let dest=self.0.join(entry.id.to_string());
-        if dest.exists(){return Err("此谱面 ID 已存在，请重启后检查已下载列表".into());}
-        let path=self.0.join(format!(".part-{}-{}-{}",entry.id,std::process::id(),SEQUENCE.fetch_add(1,Ordering::Relaxed)));
-        fs::create_dir(&path).map_err(|_|"无法创建谱面临时目录")?;
-        let work=Staging(path);
+        if self.0.join(entry.id.to_string()).exists(){return Err("此谱面 ID 已存在，请重启后检查已下载列表".into());}
+        let work=self.staging()?;
         let temp=work.0.join("package.pez");
         let file=File::create(&temp).map_err(|_|"不能写入下载目录")?;
         http::transfer(input,file,total,&mut progress)?;
         if !progress(Progress::Checking){return Err("已取消下载".into());}
-        let mut zip=ZipArchive::new(File::open(&temp).map_err(|_|"无法读取临时文件")?)
-            .map_err(|_|"下载内容不是有效的 PEZ 或 ZIP 谱面包")?;
+        self.finish(&temp,work,Some(entry),&mut progress)
+    }
+    fn staging(&self)->Result<Staging,String>{
+        fs::create_dir_all(&self.0).map_err(|e|format!("无法创建谱面目录 {}: {e}",self.0.display()))?;
+        let path=self.0.join(format!(".part-{}-{}",std::process::id(),SEQUENCE.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir(&path).map_err(|_|"无法创建谱面临时目录")?;
+        Ok(Staging(path))
+    }
+    fn finish(&self,source:&Path,work:Staging,remote:Option<Entry>,progress:&mut impl FnMut(Progress)->bool)->Result<Song,String>{
+        let mut zip=ZipArchive::new(File::open(source).map_err(|_|"无法读取谱面文件")?)
+            .map_err(|_|"这不是有效的 PEZ 或 ZIP 谱面包")?;
         let mut files=Files::open(&mut zip)?;
-        let info=files.info(&mut zip)?;
+        let mut info=files.info(&mut zip)?;
         let (chart_idx,chart_name)=files.pick(&info.chart,CHART,"谱面")?;
-        let (audio_idx,audio_name)=files.pick(&info.music,MUSIC,"音频")?;
-        let (cover_idx,_)=files.pick(&info.illustration,ART,"曲绘")?;
         if ext(&chart_name)=="pbc"{return Err("此谱面使用 PBC 二进制格式，暂不支持".into());}
         let buf=read_member(&mut zip,chart_idx,40*MIB)?;
+        if remote.is_none(){info.include_rpe(&buf);}
+        let (audio_idx,audio_name)=files.pick(&info.music,MUSIC,"音频")?;
+        let cover_idx=if remote.is_none()&&!files.list.iter().any(|(_,path)|ART.contains(&ext(path).as_str())){
+            None
+        }else{Some(files.pick(&info.illustration,ART,"曲绘")?.0)};
         let sidecar=if crate::play::needs_block_sidecar(&buf){files.block_sidecar(&chart_name)?}else{None};
         let block_bytes=sidecar.as_ref().map(|(i,_)|read_member(&mut zip,*i,64*MIB)).transpose()?;
         let offset=info.offset.filter(|v|v.is_finite() && v.abs()<600.).unwrap_or_default();
         let speed_170=info.use_rpe_170_speed.unwrap_or_default();
+        let (mut entry,local_key)=if let Some(entry)=remote{(entry,None)}else{
+            let (entry,key)=info.local_entry(&mut zip,&chart_name,chart_idx,audio_idx,sidecar.as_ref().map(|s|s.0),source)?;
+            (entry,Some(key))
+        };
+        let dest=self.0.join(entry.id.to_string());
+        if dest.exists() {
+            if local_key.is_some()
+                && let Ok(bytes)=fs::read(dest.join("manifest.json"))
+                && let Ok(installed)=serde_json::from_slice::<Installed>(&bytes)
+                && installed.local_key==local_key
+                && let Some(song)=installed.song(&dest){return Ok(song);}
+            return Err("谱面编号已存在，已保留原文件".into());
+        }
         let play=Play::with_blocks(&buf,block_bytes.as_ref().zip(sidecar.as_ref()).map(|(bytes,(_,name))|(bytes.as_slice(),name.as_str())),offset,speed_170)?;
         let notes=play.stats().total;
-        if !play.end_time().is_finite()||play.end_time()>4.*3600.||notes>500_000{
+        if !play.end_time().is_finite()||play.end_time()>4.*3600.||notes==0||notes>500_000{
             return Err("谱面时长或音符数异常".into());
         }
         drop(play);
@@ -282,9 +314,10 @@ impl Depot {
             src.total_duration().map(|v|v.as_secs_f32()).unwrap_or(14400.)
         };
         if !progress(Progress::Preparing){return Err("已取消下载".into());}
-        let art=picture(&read_member(&mut zip,cover_idx,32*MIB)?)?;
+        let art=if let Some(i)=cover_idx {picture(&read_member(&mut zip,i,32*MIB)?)?}
+            else{DynamicImage::new_rgb8(16,9)};
         drop(zip);
-        fs::remove_file(temp).map_err(|_|"无法清理临时文件")?;
+        if source==work.0.join("package.pez"){fs::remove_file(source).map_err(|_|"无法清理临时文件")?;}
         save("cover.jpg",&jpeg(&art,2048,1536)?)?;
         let small=art.resize(512,288,FilterType::Triangle);
         save("thumb.jpg",&jpeg(&small,512,288)?)?;
@@ -294,7 +327,7 @@ impl Depot {
         let end=info.preview_end.filter(|v|v.is_finite()&&*v>start+0.2).unwrap_or(start+20.).min(length);
         entry.file.clear();
         entry.illustration.clear();
-        let record=Installed{entry,audio,format:format.into(),notes,start,end,offset,speed_170};
+        let record=Installed{entry,audio,format:format.into(),notes,start,end,offset,speed_170,local_key};
         save("manifest.json",&serde_json::to_vec_pretty(&record).map_err(|_|"无法写入谱面索引")?)?;
         if !progress(Progress::Preparing){return Err("已取消下载".into());}
         fs::rename(&work.0,&dest).map_err(|_|"无法安装谱面，目标目录已存在或正被占用")?;

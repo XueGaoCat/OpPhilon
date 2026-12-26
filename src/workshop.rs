@@ -384,7 +384,7 @@ impl App{
                 pic.cover(&self.db.songs[id].thumb,WHITE);
             }else if let Some(art)=b.pictures.get(&e.illustration,true).or_else(||b.pictures.best(&e.illustration)){
                 cover_texture(art.tex.clone(),pic.x,pic.y,pic.w,pic.h,slant(pic.h),WHITE);
-            }else{pic.cover("Phira",a(WHITE,0.55));}
+            }else{pic.fill(BLACK);}
             if selected{pic.col(0.,7.).fill(CYAN_LIGHT);}
             let x=p.left(y+30.)+147.;
             trimmed(&e.name,x,y+32.,28.,p.w-290.,tint);
@@ -446,13 +446,7 @@ impl App{
         }else if let Some(picture)=entry.as_ref().and_then(|e|b.pictures.best(&e.illustration)) {
             cover_texture(picture.tex.clone(),cover.x,cover.y,cover.w,cover.h,slant(cover.h),WHITE);
         }else{
-            cover.cover("Phira",WHITE);
-            if !b.pictures.jobs.is_empty(){
-                cover.row(cover.y+cover.h-3.,3.).fill(a(CYAN_LIGHT,0.83));
-            }else if entry.is_some(){
-                let strip=cover.row(cover.y+cover.h-43.,43.);
-                strip.fill(a(BLACK,0.56));strip.caption("曲绘暂不可用",19.,WHITE);
-            }
+            cover.fill(BLACK);
         }
         let Some(e)=entry else{
             center("Phira",panel.left(563.)+panel.w/2.,563.,43.,WHITE);
@@ -516,10 +510,10 @@ impl App{
             menu_bg(&self.db.songs[i].blur,0.56,self.grid_time(),0.82);
         }else if let Some(art)=b.selected().and_then(|e|b.pictures.best(&e.illustration)){
             let b=bounds();
-        cover_texture(art.blur.clone(),b.x,b.y,b.w,b.h,0.,WHITE);
+            cover_texture(art.blur.clone(),b.x,b.y,b.w,b.h,0.,WHITE);
             full_rect(a(BLACK,0.56));
             TriGrid::Menu.draw(self.grid_time(),0.82);
-        }else{menu_bg("PhiraBlur",0.53,self.grid_time(),0.82);}
+        }else{full_rect(BLACK);}
         if self.phira_header(){return;}
         self.phira_list();
         self.phira_details();

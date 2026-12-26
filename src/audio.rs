@@ -74,7 +74,7 @@ pub struct Audio {
     range:Option<(f32,f32)>, looped:bool, gain:f32, pub muted:bool,
 }
 pub fn local(name:&str)->String{
-    let sfx=format!("assets/sfx/{name}.wav");
+    let sfx=crate::data::media_path(&format!("assets/sfx/{name}.wav"));
     if Path::new(&sfx).exists(){sfx}else{resolve_audio(&format!("D:/Phigros/AudioClip/{name}.wav"))}
 }
 impl Audio {

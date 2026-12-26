@@ -12,6 +12,7 @@ pub mod mobile;
 pub mod phira;
 pub mod play;
 pub mod skin;
+mod typeface;
 pub mod ui;
 pub mod video;
 

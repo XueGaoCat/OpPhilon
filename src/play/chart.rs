@@ -516,14 +516,24 @@ fn rpe_speed(mut events: Vec<Speed>)->Vec<Speed>{
     finish_speed(continuous)
 }
 
+// Level 12, JudgeLine sprite: 1920 × 3 px at 100 pixels/unit, transform
+// (3, 2.5), orthographic camera half-height 5. The line is 5.76 screens
+// long. A tall viewport has already scaled the pose axis for note positions;
+// use just its direction here to avoid stretching a second time on rotation.
+fn official_stroke(axis: Vec2, height: f32) -> (Vec2, f32) {
+    let px = height / (2. * 5. * 100.);
+    (axis.normalize_or_zero() * (1920. * 3. * 0.5 * px), 3. * 2.5 * px)
+}
+
 impl Line {
     pub fn native(&self)->bool{ !self.zero_before }
 
-    pub fn half_length(&self,community:bool)->f32{
-        if self.pec_clock.is_some(){800.*3.91}
+    pub fn stroke(&self,community:bool,axis:Vec2,height:f32)->(Vec2,f32){
+        if self.native() && !community {return official_stroke(axis,height);}
+        let half=if self.pec_clock.is_some(){800.*3.91}
         else if self.zero_before{800.*4000./RPE_WIDTH}
-        else if community{450.*5.75}
-        else{2000.}
+        else{450.*5.75};
+        (axis*half,if !community{6.}else if self.native(){6.75}else{8.})
     }
 
     pub fn father(&self) -> i32 {
@@ -1001,6 +1011,19 @@ fn resolve_parents(lines:&mut Vec<Line>,notes:&mut [Note])->Result<(),String>{
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn official_stroke_follows_camera_height_even_on_rotated_tablet_lines() {
+        for (axis,h,length,thickness) in [
+            (super::vec2(1.,0.),900.,5184.,6.75),
+            (super::vec2(0.,1.),1080.,6220.8,8.1),
+            (super::vec2(0.6,0.8*4./3.),1200.,6912.,9.),
+        ] {
+            let (half,width)=super::official_stroke(axis,h);
+            assert!((2.*half.length()-length).abs()<0.01);
+            assert!((width-thickness).abs()<0.001);
+            assert!(half.normalize().distance(axis.normalize())<0.00001);
+        }
+    }
     use super::*;
 
     const RPE: &[u8] = br#"{

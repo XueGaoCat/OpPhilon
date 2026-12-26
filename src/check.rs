@@ -145,7 +145,17 @@ impl App{
         let song=self.lib.song;
         self.tap(718.,52.).await;self.finish_transition(Settings).await;
         let off=self.cfg.offset;
+        self.pointer_frame(vec2(1434.,606.),true,true,false,0.67).await;
+        assert_eq!(self.settings.calibration_marks.len(),1);
+        let captured=self.settings.calibration_marks[0];
+        assert!((captured.1-0.67).abs()<0.001);
+        self.pointer_frame(vec2(1370.,494.),false,false,true,0.82).await;
+        assert_eq!(self.settings.calibration_marks,[captured]);
+        assert_eq!(self.cfg.offset,off);
+        self.inspect(1.42).await;
+        assert!(self.settings.calibration_marks.is_empty());
         self.tap(837.,238.).await;assert_eq!(self.cfg.offset,off+1.);
+        assert!(self.settings.calibration_marks.is_empty());
         self.tap(265.,238.).await;assert_eq!(self.cfg.offset,off);
         self.swipe(vec2(440.,445.),vec2(636.,445.)).await;
         assert!(self.cfg.scale>1.1);
@@ -189,6 +199,12 @@ impl App{
         self.inspect(1.1).await;
         self.tap(58.,55.).await;self.expect(Settings);
         assert_eq!(self.settings.tab,2);
+        self.tap(786.,856.).await;self.expect(FontsPage);
+        self.tap(400.,330.).await;self.tap(1180.,783.).await;
+        assert_eq!(self.cfg.font,crate::typeface::CLASSIC);
+        self.tap(420.,231.).await;self.tap(1180.,783.).await;
+        assert_eq!(self.cfg.font,crate::typeface::NOTO);
+        self.tap(58.,55.).await;self.expect(Settings);
         self.tap(663.,531.).await;self.expect(Fix);
         self.tap(58.,55.).await;self.expect(Settings);assert_eq!(self.settings.tab,2);
         self.tap(58.,55.).await;self.finish_transition(Songs).await;
@@ -344,7 +360,7 @@ impl App{
         if self.db.original_songs==self.db.songs.len(){return;}
         self.lib=Library::new(&self.db,&Profile::default());
         self.jump(6);
-        for (idx,(name,n)) in [("AllSong",346),("ExtraSP",14),("ExtraDL",3),("Phira",0),("Single",143)].into_iter().enumerate(){
+        for (idx,(name,n)) in [("AllSong",346),("ExtraSP",14),("ExtraDL",3),("Phira",0),("Custom",0),("Single",143)].into_iter().enumerate(){
             assert_eq!(self.db.chapters[idx].image,name);
             assert_eq!(self.db.chapters[idx].members.len(),n);
         }
@@ -425,8 +441,93 @@ impl App{
         }
         log("PASS Phira chapter / offline package install / reopen / online-local navigation / 177 notes / results");
     }
+    async fn check_custom(&mut self){
+        let mut files:Vec<_>=["D:/Charts/IN/000AinSophAur.Yumeji-IN.pez","D:/Charts/DL/Anomaly IN 修复版.zip","D:/Charts/SP/Christmas.zip"]
+            .into_iter().map(std::path::PathBuf::from).filter(|p|p.is_file()).collect();
+        if files.is_empty()||!files.last().unwrap().ends_with("Christmas.zip"){return;}
+        let total=files.len();
+        files.push(files.last().unwrap().clone());
+        let root=std::env::temp_dir().join(format!("opphilon-custom-{}-{}",std::process::id(),get_time().to_bits()));
+        let depot=crate::phira::Depot::at(&root);
+        let local=self.db.local_song_count();
+        let records=self.db.chapters[0].members.len();
+        let index=self.db.custom();
+        self.go(Chapters);
+        self.lib.chapter=index;
+        self.lib.deck.reset(index,self.db.chapters.len());
+        self.inspect(1.).await;
+        self.imports.start(depot.clone(),files);
+        let start=std::time::Instant::now();
+        while self.scene==Chapters{
+            assert!(start.elapsed().as_secs()<25,"custom import timed out {:?}",self.toast);
+            self.inspect(1.1).await;
+        }
+        self.finish_transition(Songs).await;
+        assert_eq!(self.lib.list.len(),total);
+        assert_eq!(self.db.chapters[0].members.len(),records);
+        assert_eq!(self.db.local_song_count(),local);
+        assert_eq!(self.lib.chapter,index);
+        let s=&self.db.songs[self.lib.song];
+        assert_eq!(s.title,"Christmas");
+        assert_eq!(s.charts[0].format,"RPE");
+        assert_eq!(s.charts[0].notes,177);
+        assert_eq!(s.charts[0].source,"Custom");
+        let reopened=depot.songs();
+        assert_eq!(reopened.len(),total);
+        assert!(reopened.iter().any(|song|song.key(0)==s.key(0)));
+        self.lib.auto=true;
+        self.tap(1508.,779.).await;self.wait_for_play().await;
+        self.complete_auto().await;
+        self.tap(1541.,843.).await;self.finish_transition(Songs).await;
+        self.tap(58.,55.).await;self.finish_transition(Chapters).await;
+        assert_eq!(self.lib.chapter,index);
+        self.audio.stop();
+        fs::remove_dir_all(root).unwrap();
+        log("PASS Custom / PEZ and ZIP / RPE metadata / duplicate handling / play / results / local score isolation");
+    }
+
+    async fn check_split(&mut self){
+        let total=self.db.chapters.len();
+        let base_only=self.db.chapters[0].members.is_empty();
+        self.go(Chapters);
+        self.lib.chapter=0;
+        self.lib.deck.reset(0,total);
+        self.inspect(1.1).await;
+        if base_only{
+            assert_eq!(self.db.songs.len(),1);
+            self.tap(635.,642.).await;
+            assert!(self.stage.tutorial&&self.stage.tutorial_from_deck);
+            self.wait_for_play().await;
+            self.stage.auto=true;self.complete_auto().await;
+            self.tap(1542.,844.).await;self.finish_transition(Chapters).await;
+        }else{
+            for i in 1..total{
+                let c=&self.db.chapters[i];
+                if c.community()||c.missing(){continue;}
+                self.select_chapter(i,false);
+                self.finish_transition(Songs).await;
+                assert!(self.lib.list.contains(&self.lib.song));
+                self.go(Chapters);
+            }
+        }
+        self.jump(10);
+        self.inspect(0.45).await;
+        self.tap(722.,55.).await;
+        self.settle().await;
+        self.tap(786.,856.).await;self.expect(FontsPage);
+        self.tap(58.,55.).await;self.expect(Settings);
+        self.tap(58.,55.).await;self.finish_transition(Chapters).await;
+        self.open_phira();self.inspect(1.2).await;
+        self.check_custom().await;
+        log(&format!("PASS split install / base_only={base_only} / deck / chapters / settings / fonts / community"));
+    }
+
     pub async fn check_ui(&mut self){
         assert!(self.temporary&&!self.gallery);
+        if Path::new("assets/chapters.json").exists(){
+            self.check_split().await;
+            log("ALL UI CHECKS PASSED");return;
+        }
         self.check_nav().await;
         self.check_settings().await;
         self.check_play().await;
@@ -435,6 +536,7 @@ impl App{
         self.check_replay().await;
         self.check_imports().await;
         self.check_phira().await;
+        self.check_custom().await;
         log("ALL UI CHECKS PASSED");
     }
 }

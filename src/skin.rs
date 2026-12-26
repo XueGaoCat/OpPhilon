@@ -3,6 +3,7 @@ use macroquad::prelude::*;
 use serde::Deserialize;
 use std::{cell::RefCell,collections::BTreeMap,fs,io::{Cursor,Read},path::{Path,PathBuf},sync::Arc,time::{SystemTime,UNIX_EPOCH}};
 use zip::ZipArchive;
+pub(crate) mod blend;
 const ROOT:&str="save/skins";
 const TEX:[&str;9]=["click.png","drag.png","flick.png","hold.png","click_mh.png","drag_mh.png","flick_mh.png","hold_mh.png","hit_fx.png"];
 const AUDIO:[&str;4]=["click","drag","flick","ending"];
@@ -183,7 +184,8 @@ fn tex(img:&image::RgbaImage)->Texture2D{
 }
 impl Skin{
     pub fn load(id:&str)->Result<Self,String>{
-        let dir=directory(id)?;let p=Pack::load(|n|local(&dir,n))?;
+        let dir=directory(id)?;let mut p=Pack::load(|n|local(&dir,n))?;
+        for image in &mut p.images{blend::prepare(image);}
         let notes=std::array::from_fn(|i|std::array::from_fn(|j|tex(&p.images[i*4+j])));
         let holds=std::array::from_fn(|i|{
             let img=&p.images[i*4+3];let (t,h)=if i==0{p.info.hold_atlas}else{p.info.hold_atlas_mh};let b=img.height()-t-h;

@@ -47,6 +47,58 @@ fn sample(info:&str)->Vec<u8>{
 }
 const INFO:&str="chart: res/test.pec\nillustration: res/背景.jpg\nmusic: res/audio.wav\npreviewStart: 0.12\npreviewEnd: 0.77\noffset: 0.025\n";
 #[test]
+fn custom_archive_uses_metadata_and_survives_rename(){
+    let temp=TestRoot::new();
+    let depot=Depot::at(temp.0.join("local"));
+    let path=temp.0.join("example.pez");
+    let yaml=format!("{INFO}name: 星轨\ncomposer: Radius\ncharter: Zebra\nlevel: IN Lv.12.7\nillustrator: Magpie\n");
+    fs::write(&path,sample(&yaml)).unwrap();
+    let first=depot.import_chart(&path).unwrap();
+    assert_eq!(first.title,"星轨");
+    assert_eq!(first.chapter,"Custom");
+    assert!(first.id.starts_with("Custom."));
+    assert_eq!(first.charts[0].key_name(),"Custom");
+    assert_eq!(first.charts[0].difficulty,"IN");
+    assert_eq!(first.charts[0].level,12.7);
+    assert_eq!(first.charts[0].format,"PEC");
+    assert_eq!(first.charts[0].offset,0.025);
+    assert_eq!(first.charts[0].notes,1);
+    let other=temp.0.join("renamed.ZIP");
+    fs::rename(path,&other).unwrap();
+    assert_eq!(depot.import_chart(&other).unwrap().id,first.id);
+    fs::remove_file(other).unwrap();
+    let reopened=depot.songs();
+    assert_eq!(reopened.len(),1);
+    assert_eq!(reopened[0].key(0),first.key(0));
+    assert!(Play::load_file(&reopened[0].charts[0].path,0.,false).is_ok());
+    assert!(!temp.0.join("escape.txt").exists());
+}
+
+#[test]
+fn loose_pec_pairs_audio_without_a_cover_and_rejects_outside_files(){
+    let temp=TestRoot::new();
+    let depot=Depot::at(temp.0.join("local"));
+    let input=temp.0.join("input");
+    fs::create_dir(&input).unwrap();
+    let chart=input.join("demo.pec");
+    let mut zip=zip::ZipArchive::new(Cursor::new(sample(INFO))).unwrap();
+    for (src,dst) in [("pack/res/test.pec",chart.clone()),("pack/res/audio.wav",temp.0.join("test.wav"))]{
+        std::io::copy(&mut zip.by_name(src).unwrap(),&mut fs::File::create(dst).unwrap()).unwrap();
+    }
+    assert!(depot.import_chart(&chart).is_err());
+    fs::write(input.join("info.txt"),"Song: ../test.wav").unwrap();
+    assert!(depot.import_chart(&chart).is_err());
+    assert_eq!(fs::read_dir(temp.0.join("local")).unwrap().count(),0);
+    fs::write(input.join("info.txt"),"Name: Local\nSong: demo.wav\nLevel: SP Lv.?").unwrap();
+    fs::copy(temp.0.join("test.wav"),input.join("demo.wav")).unwrap();
+    let song=depot.import_chart(&chart).unwrap();
+    assert_eq!(song.title,"Local");
+    assert_eq!(song.charts[0].difficulty,"SP");
+    assert!(song.charts[0].level==0.);
+    assert!(Path::new(&song.cover).is_file());
+    assert_eq!(fs::read(&chart).unwrap(),fs::read(&song.charts[0].path).unwrap());
+}
+#[test]
 fn nested_package_reopens_and_scores_separately(){
     let tmp=TestRoot::new();
     let depot=Depot::at(tmp.0.join("charts"));

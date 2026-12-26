@@ -12,7 +12,7 @@ pub struct Library{
     pub last_move:f64,pub preview:Option<(usize,usize)>,pub detail:bool,
     pub deck:Deck,pub banner:Option<&'static str>,pub counts:Vec<[usize;4]>,
     pub order:usize,pub reverse:bool,
-    list:Vec<usize>,scroll:Scroll,tracking:Option<Axis>,
+    pub(super) list:Vec<usize>,scroll:Scroll,tracking:Option<Axis>,
     destination:Option<usize>,badge:Scroll, previous_diff:Option<usize>,
     diff_count:Scroll,
 }
@@ -24,7 +24,7 @@ pub fn counts(db:&Data,cfg:&Profile,ids:&[usize],diff:Option<&str>)->[usize;4]{
         let s=&db.songs[i];
         let mut best=None::<Stats>;
         for (d,c) in s.charts.iter().enumerate(){
-            if (!standard(&c.difficulty)&&!matches!(s.chapter.as_str(),"ExtraSP"|"Phira"))||diff.is_some_and(|v|c.difficulty!=v){continue;}
+            if (!standard(&c.difficulty)&&!matches!(s.chapter.as_str(),"ExtraSP"|"Phira"|data::CUSTOM))||diff.is_some_and(|v|c.difficulty!=v){continue;}
             let record=if cfg.records.is_empty(){Stats::default()}else{cfg.best(s,d)};
             if best.is_none_or(|b|record.score>b.score){best=Some(record);}
         }
@@ -60,7 +60,7 @@ impl Library{
     pub fn sort(&mut self,db:&Data,cfg:&Profile){
         self.list=db.chapters[self.chapter].members.clone();
         if self.list.is_empty(){return;}
-        let community=self.chapter==db.phira();
+        let community=db.chapters[self.chapter].community();
         let difficulty=&db.songs[self.song].charts[self.diff].difficulty;
         if self.order!=0{
             // Stable sort: equal constants or scores use the same title order.
@@ -147,7 +147,16 @@ impl Library{
 
 impl App{
     pub fn select_chapter(&mut self,index:usize,course:bool) {
-        if self.db.chapters[index].members.is_empty(){self.open_phira();return;}
+        let chapter=&self.db.chapters[index];
+        if chapter.members.is_empty(){
+            match chapter.image.as_str(){
+                "Phira"=>self.open_phira(),
+                data::CUSTOM=>self.pick_charts(),
+                _=>self.choose_packs(),
+            }
+            return;
+        }
+        if course && chapter.members.len()<3{self.notice("课题模式需要至少三首曲目，请先安装章节包。");return;}
         self.lib.challenge=course;self.lib.picks.clear();
         self.lib.chapter=index;
         self.lib.sort(&self.db,&self.cfg);
@@ -163,6 +172,12 @@ impl App{
     pub fn play_downloaded(&mut self,id:usize){
         self.lib.change(&self.db,id);
         self.select_chapter(self.db.phira(),false);
+    }
+    pub(super) fn select_custom(&mut self,id:usize){
+        self.lib.change(&self.db,id);
+        let index=self.db.custom();
+        self.lib.deck.reset(index,self.db.chapters.len());
+        self.select_chapter(index,false);
     }
     pub fn select_song(&mut self,id:usize){
         self.lib.change(&self.db,id);

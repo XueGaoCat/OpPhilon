@@ -3,7 +3,7 @@
 use macroquad::prelude::*;
 use std::{cell::RefCell, collections::HashMap, fs};
 mod trigrid;
-mod fonts;
+pub(crate) mod fonts;
 pub use trigrid::TriGrid;
 
 pub const W: f32 = 1600.;
@@ -247,6 +247,19 @@ impl Cache {
     }
 }
 pub fn texture(name:&str)->Texture2D { CACHE.with_borrow_mut(|c|c.texture(name)) }
+pub(crate) fn reset_assets(){CACHE.with_borrow_mut(|c|*c=Cache::new());}
+/// A captured frame has already been composited against an opaque backdrop.
+/// The back buffer's alpha is not a second transparency mask.
+pub(crate) fn opaque_frame()->Image{
+    let mut image=get_screen_data();
+    for px in image.bytes.chunks_exact_mut(4){px[3]=255;}
+    image
+}
+
+pub(crate) fn set_font(family:crate::typeface::Family) {
+    // A family switch also invalidates the old glyph IDs and atlas pages.
+    CACHE.with_borrow_mut(|c| c.fonts=fonts::Fonts::with_family(family));
+}
 
 #[allow(clippy::too_many_arguments)]
 fn text_at(s:&str,x:f32,y:f32,size:f32,w:f32,align:f32,face:usize,c:Color){
@@ -259,6 +272,7 @@ pub fn label(s:&str,x:f32,y:f32,size:f32,c:Color){text_at(s,x,y,size,5000.,0.,0,
 pub fn center(s:&str,x:f32,y:f32,size:f32,c:Color){text_at(s,x,y,size,5000.,0.5,0,c)}
 pub fn right(s:&str,x:f32,y:f32,size:f32,c:Color){text_at(s,x,y,size,5000.,1.,0,c)}
 pub fn fit(s:&str,x:f32,y:f32,size:f32,w:f32,c:Color){text_at(s,x,y,size,w,0.,0,c)}
+pub fn text_width(s:&str,size:f32)->f32{CACHE.with_borrow(|cache|cache.fonts.width(s,size))}
 /// Use a readable minimum size for labels that can contain arbitrary titles.
 pub fn trimmed(s:&str,x:f32,y:f32,size:f32,w:f32,c:Color){
     let width=|text:&str| CACHE.with_borrow(|cache|cache.fonts.width(text,size));

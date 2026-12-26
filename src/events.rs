@@ -1,5 +1,7 @@
 //! Build-index navigation and the chapter V–VII replay routes.
 use super::*;
+#[path = "events/title.rs"]
+mod title;
 
 fn story_only(id:u8)->bool{matches!(id,23|24|26..=33|35..=37)}
 pub fn event_song(i:u8)->&'static str{match i{
@@ -37,19 +39,13 @@ impl App{
             }
             (1270.,429.)
         }else{
-            bg(if n==3{"MainStory8_0Blur"}else{"BG"},0.32);
-            if n==3{TriGrid::Splash.draw(self.grid_time(),0.92);}
-            for j in 0..80 {
-                let p=j as f32;
-                draw_circle((p*537.9+t*13.)%1600.,(p*155.71-t*17.).rem_euclid(900.),1.+p%3.,a(WHITE,0.28));
-            }
-            (800.,404.)
+            title::draw(n,t,if self.temporary{162}else{self.entered.to_bits().rotate_right(20)})
         };
-        let width=416.+28.*(1.-ease(t*1.8));
+        let width=if n==4{416.}else{500./1.2}+28.*(1.-ease(t*1.8));
         icon("Phigros",x,y,width,WHITE);
-        center("点击屏幕开始",x,if n==4{528.}else{594.},28.,a(WHITE,0.73+0.27*(t*2.4).sin()));
+        center("点击屏幕开始",x,if n==4{528.}else{y+(171.+46.1)/1.2},28.,a(WHITE,0.73+0.27*(t*2.4).sin()));
         if n==4{right("Version  4.1.0",1460.,347.,20.,a(WHITE,0.94));}
-        else {right("Version  4.1.0",1558.,865.,19.,WHITE);}
+        else {right("Version  4.1.0",bounds().right()-20.,bottom()-29.,19.,WHITE);}
         if escape(){self.quit=true;}
         else if hit(){self.sound("Tap1");self.loading_to=Chapters;self.go(Turn);}
     }
@@ -357,7 +353,7 @@ impl App{
         }
         self.jump(6);
         self.snap("chapter-glow",0.44).await;
-        for (key,label) in [("ExtraSP","sp"),("ExtraDL","dl"),("Phira","phira"),("Single","single"),("MainStoryLegacy","legacy")]{
+        for (key,label) in [("ExtraSP","sp"),("ExtraDL","dl"),("Phira","phira"),(data::CUSTOM,"custom"),("Single","single"),("MainStoryLegacy","legacy")]{
             if let Some(i)=self.db.chapters.iter().position(|ch|ch.image==key){
                 self.go(Chapters);
                 self.lib.chapter=i;self.lib.deck.reset(i,self.db.chapters.len());

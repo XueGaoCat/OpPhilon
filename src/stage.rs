@@ -1,6 +1,8 @@
 use super::*;
 use library::rank;
 use std::sync::mpsc::{self,Receiver};
+#[path = "stage/results.rs"]
+mod results;
 
 #[derive(Default)]
 pub struct Stage {
@@ -9,11 +11,13 @@ pub struct Stage {
     pub results:Vec<Stats>,
     pub event:Option<u8>,
     pub tutorial:bool,
+    pub tutorial_from_deck:bool,
     pub auto:bool,
     pub play:Option<Play>,
     pub time:f32,
     pub length:f32,
     pub best:Stats,
+    pub save_failed:bool,
     pub detail:bool,
     pub buffer:Option<RenderTarget>,
     pub frozen:Option<Texture2D>,
@@ -24,7 +28,7 @@ impl Stage{
     pub fn score(&self)->u32 {self.results.iter().map(|s|s.score).sum()}
     pub fn level(&self,db:&Data)->u32 {self.course.iter().map(|&(i,d)|db.songs[i].charts[d].level as u32).sum()}
     fn origin(&self,event_return:Scene)->Scene {
-        if self.tutorial {Settings} else if self.event.is_some(){event_return}else{Songs}
+        if self.tutorial_from_deck {Chapters} else if self.tutorial {Settings} else if self.event.is_some(){event_return}else{Songs}
     }
     fn course(&self)->bool{self.course.len()==3}
 }
@@ -54,7 +58,7 @@ impl App{
     }
     pub fn tutorial(&mut self){
         if matches!(self.return_to,Results|CourseEnd){self.return_to=Chapters;}
-        self.stage=Stage{tutorial:true,current:(self.db.find("Introduction"),0),..Default::default()};
+        self.stage=Stage{tutorial:true,tutorial_from_deck:self.scene==Chapters,current:(self.db.find("Introduction"),0),..Default::default()};
         self.load_chart();
     }
     pub fn play_event(&mut self,index:u8){
@@ -70,7 +74,7 @@ impl App{
         let (i,d)=self.stage.current;
         let s=&self.db.songs[i];
         let mut path=s.charts[d].path.clone();
-        let is_phira=s.charts[d].source=="Phira";
+        let is_phira=matches!(s.charts[d].source.as_str(),"Phira"|data::CUSTOM);
         let (offset,speed_170)=(s.charts[d].offset,s.charts[d].speed_170);
         self.stage.track=s.track(d).into();
         if !s.variants.is_empty(){
@@ -80,6 +84,7 @@ impl App{
             }
         }
         self.stage.best=self.cfg.best(s,d);
+        self.stage.save_failed=false;
         self.stage.detail=false;
         self.stage.play=None;self.stage.time=0.;self.stage.last_tap=-1.;
         let (tx,rx)=mpsc::channel();
@@ -194,7 +199,7 @@ impl App{
             if self.stage.event==Some(17){self.go(Event(19));return;}
             if !self.stage.auto && !self.stage.tutorial && self.stage.event.is_none(){
                 self.cfg.record(&self.db.songs[id],d,stats);
-                self.rks=self.cfg.rks(&self.db.songs); self.save();
+                self.rks=self.cfg.rks(&self.db.songs); self.save_result();
             }
             self.go(Results);
         }
@@ -237,7 +242,10 @@ impl App{
             set_camera(&output);
             clear_background(BLACK);
         }
-        bg(s.backdrop(d),self.cfg.dim);
+        // Dim the RGB in the backdrop draw itself. A translucent black
+        // overlay would also reduce the alpha of the low-resolution target.
+        let brightness=1.-self.cfg.dim.clamp(0.,1.);
+        full_image(s.backdrop(d),Color::new(brightness,brightness,brightness,1.));
         play.set_visual_options(self.cfg.highlight,self.cfg.fc_indicator);
         play.draw_with_effects(time,self.cfg.scale,self.cfg.fx.then_some(self.cfg.hit_style));
         if self.cfg.low_res && let Some(rt)=self.stage.buffer.as_ref(){
@@ -317,49 +325,6 @@ impl App{
             _=>{}
         }
     }
-    pub fn results(&mut self){
-        let (i,d)=self.stage.current;
-        let s=&self.db.songs[i];
-        let c=&s.charts[d];
-        let stat=self.stage.results.last().copied().unwrap_or_default();
-        let t=self.page_time;
-        bg(s.backdrop(d),0.43);
-        let l=84.-920.*(1.-ease(t*2.));
-        let r=913.+930.*(1.-ease((t-0.08)*2.));
-        quad(l,198.,730.,524.,141.,a(BLACK,0.28));
-        cover(s.art(d),l,187.,730.,524.,141.,WHITE);
-        gradient(l-48.,545.,730.,166.,45.,a(BLACK,0.),a(BLACK,0.84));
-        fit(&s.title,l-18.,656.,43.,472.,WHITE);
-        right(&if c.level>0.{format!("Lv.{}",c.level as u32)}else{"Lv.?".into()},l+616.,635.,25.,WHITE);
-        right(&c.difficulty.replace("_Error"," ?"),l+610.,673.,26.,WHITE);
-        if self.cfg.mirror{icon("mirror",l+112.,233.,128.,WHITE);}
-        quad(r,187.,602.,258.,69.,a(INK,0.88));
-        quad(r-52.,476.,603.,102.,27.,a(INK,0.88));
-        quad(r-88.,609.,603.,102.,27.,a(INK,0.88));
-        let score=(stat.score as f32*ease((t-0.15)/0.78)).round() as u32;
-        let prev=self.stage.best;
-        num(&format!("{score:07}"),r+42.,300.,80.,WHITE);
-        let history=if self.stage.auto {"AUTOPLAY".into()}else if self.stage.event.is_some(){"VISION REPLAY".into()}
-           else if self.stage.tutorial {"Introduction".into()}else{format!("Best   {:07}      {:+}", prev.score,stat.score as i32-prev.score as i32)};
-        fit(&history,r+35.,392.,24.,377.,a(WHITE,0.86));
-        rank(stat,r+469.,308.,165.*ease((t-0.37)*2.6));
-        for (dx,val,key) in [(88.,stat.max_combo.to_string(),"Max Combo"),(376.,format!("{:.2}%",stat.accuracy*100.),"Accuracy")]{
-            center(&val,r+dx,515.,38.,WHITE);
-            center(key,r+dx-6.,556.,21.,a(WHITE,0.77));
-        }
-        for (j,(k,v)) in [("Perfect",stat.perfect),("Good",stat.good),("Bad",stat.bad),("Miss",stat.miss)].into_iter().enumerate(){
-            let x=r-20.+j as f32*110.;
-            center(&v.to_string(),x,649.,31.,WHITE);
-            center(k,x-6.,688.,20.,a(WHITE,0.78));
-        }
-        label(&format!("Early   {}",stat.early),r+378.,642.,22.,WHITE);
-        label(&format!("Late    {}",stat.late),r+369.,680.,22.,WHITE);
-        if t>0.5&&clicked(r+360.,200.,198.,212.) {screenshot("result");self.notice("已保存到 preview/result.png");}
-        if corner("retry",true)||key(KeyCode::R){self.sound("Tap2");self.retry();return;}
-        if corner("backInResault",false)||escape()||key(KeyCode::Enter){self.sound("Tap1");self.leave_stage();return;}
-        if button("收 集 品",630.,795.,320.,60.,false){self.go(SaturnBoot);}
-        if self.profile(){self.toggle_player_id();}
-    }
     pub fn course_end(&mut self){
         let t=self.page_time;
         let score=self.stage.score();
@@ -431,7 +396,7 @@ fn exit_offset(t:f32)->f32{
 }
 fn freeze_frame()->Texture2D{
     // Capture only this game's viewport, once, when pause is entered.
-    let frame=get_screen_data();
+    let frame=ui::opaque_frame();
     let (x,y,w,h)=camera().viewport.unwrap();
     let buf=::image::RgbaImage::from_raw(frame.width.into(),frame.height.into(),frame.bytes).unwrap();
     let crop=::image::imageops::crop_imm(&buf,x.max(0) as u32,y.max(0) as u32,w as u32,h as u32);
@@ -446,7 +411,7 @@ fn freeze_frame()->Texture2D{
     tex.set_filter(FilterMode::Linear);
     tex
 }
-fn course_rank(score:u32)->(&'static str,Color){
+pub(super) fn course_rank(score:u32)->(&'static str,Color){
     match score{
         3_000_000.. =>("彩",CYAN_LIGHT),
         2_940_000.. =>("金",SUN),

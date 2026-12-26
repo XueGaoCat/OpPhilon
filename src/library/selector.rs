@@ -238,14 +238,18 @@ impl App{
         Plate::new(660.+dx,33.+dy,1.,44.).fill(a(WHITE,0.65));
         if skins.clicked()||key(KeyCode::K){self.sound("Tap1");self.open_skins();return true;}
         let arrow=bar.col(0.,56.);
-        let phira=self.lib.chapter==self.db.phira();
-        let order=bar.col(56.,if phira{128.}else{242.});
-        if phira{
+        let chapter=&self.db.chapters[self.lib.chapter];
+        let order=bar.col(56.,if chapter.community(){128.}else{242.});
+        if chapter.community(){
+            let custom=chapter.image==data::CUSTOM;
             let online=bar.col(184.,148.);
             online.fill(a(CYAN_LIGHT,if online.hover(){0.25}else{0.11}));
             workshop::download_symbol(online.cx(),online.cy()-12.,0.8,CYAN_LIGHT);
-            center("在线谱面",online.cx()-5.,online.cy()+20.,17.,WHITE);
-            if online.clicked()||key(KeyCode::P){self.sound("Tap1");self.open_phira();return true;}
+            center(if custom{"导入谱面"}else{"在线谱面"},online.cx()-5.,online.cy()+20.,17.,WHITE);
+            if online.clicked()||key(if custom{KeyCode::I}else{KeyCode::P}){
+                if custom{self.pick_charts();}else{self.sound("Tap1");self.open_phira();}
+                return true;
+            }
         }
         let random=bar.col(334.,117.);
         let settings=bar.col(451.,116.);
@@ -306,11 +310,11 @@ impl App{
             MIRROR.fill(if self.cfg.mirror{a(WHITE,0.81)}else{a(BLACK,0.59)});
             MIRROR.caption("Mirror",20.,if self.cfg.mirror{INK}else{a(WHITE,0.82)});
             if MIRROR.clicked(){self.cfg.mirror=!self.cfg.mirror;}
-            if self.lib.chapter==self.db.phira(){
+            if self.db.chapters[self.lib.chapter].community(){
                 let s=&self.db.songs[self.lib.song];
                 let c=&s.charts[self.lib.diff];
-                let id=s.id.trim_start_matches("Phira.");
-                fit(&format!("Phira   #{id}     /     {}    ·    {} Notes",c.format,c.notes),793.,769.,20.,443.,a(WHITE,0.86));
+                let source=if s.chapter==data::CUSTOM{"自定义谱面".to_owned()}else{format!("Phira   #{}",s.id.trim_start_matches("Phira."))};
+                fit(&format!("{source}     /     {}    ·    {} Notes",c.format,c.notes),793.,769.,20.,443.,a(WHITE,0.86));
             }
         }
         let enabled=!self.lib.challenge||self.lib.picks.len()==3;

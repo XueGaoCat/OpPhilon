@@ -526,6 +526,7 @@ mod tests {
         let (mut count,mut total)=(0,0);
         let mut failures=vec![];
         for ch in &db.chapters{
+            if ch.image==crate::data::CUSTOM{continue;}
             for suffix in ["","Blur"]{
                 let file=format!("assets/ui/{}{suffix}.png",ch.image);
                 assert!(Path::new(&file).is_file(),"{file}");

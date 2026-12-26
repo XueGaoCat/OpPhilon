@@ -47,6 +47,17 @@ def groups(path):
         yield folder, files, info
 
 
+def system_audio(builder, entries):
+    if builder.phigros is not None:
+        for name in ('TouchToStart0','NewSplashSceneBGM','SplashScene4BGM','ChapterSelect0',
+                     'AboutUs0','AboutUs1','Collecation0','LevelOver0','LevelOver1',
+                     'LevelOver2','LevelOver3','FakeAboutUs0'):
+            arc=f'assets/sfx/{name}.wav'
+            if arc not in entries:
+                source=builder.phigros/'AudioClip'/f'{name}.wav'
+                if source.is_file(): entries[arc]=source
+
+
 def collect(builder, library):
     from PIL import Image, ImageFilter
     base = json.loads((builder.assets/'catalog.json').read_bytes())
@@ -62,14 +73,7 @@ def collect(builder, library):
         if rel.parts[0] not in ('songs','extra','audio','catalog.json') and p.is_file() and not p.name.startswith('._'):
             entries['assets/'+rel.as_posix()] = p
     # Audio::local first looks in assets/sfx for these named system tracks.
-    if builder.phigros is not None:
-        for name in ('TouchToStart0','NewSplashSceneBGM','SplashScene4BGM','ChapterSelect0',
-                     'AboutUs0','AboutUs1','Collecation0','LevelOver0','LevelOver1',
-                     'LevelOver2','LevelOver3','FakeAboutUs0'):
-            arc=f'assets/sfx/{name}.wav'
-            if arc not in entries:
-                source=builder.phigros/'AudioClip'/f'{name}.wav'
-                if source.is_file(): entries[arc]=source
+    system_audio(builder, entries)
     cache = {}
     def media(m):
         data = m.read()

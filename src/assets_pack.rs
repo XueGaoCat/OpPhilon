@@ -19,11 +19,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zip::ZipArchive;
+pub(crate) mod chapters;
 
 const PACK_MANIFEST_FILE: &str = "assetspack.json";
 const INSTALLED_MANIFEST_FILE: &str = "assets-pack.json";
 pub const PACK_EXTENSIONS: &[&str] = &["zip", "pack", "assetspack"];
-const EMBEDDED_FONT: &[u8] = include_bytes!("../public/NotoSansSC-VF.ttf");
 
 #[derive(Clone, Debug)]
 pub struct Runtime {
@@ -33,8 +33,7 @@ pub struct Runtime {
     pub needs_pack: bool,
     /// True when this is not the development working tree.
     pub public: bool,
-    /// A pack staged from Settings or passed with --import/--pack.
-    pub pending_pack: Option<PathBuf>,
+    pub pending: Vec<PathBuf>,
 }
 
 impl Runtime {
@@ -157,9 +156,16 @@ fn read_pending_path(root: &Path) -> Option<PathBuf> {
 /// A developer checkout with `assets/catalog.json` keeps using that checkout.
 pub fn prepare() -> Result<Runtime, String> {
     let args = env::args().collect::<Vec<_>>();
-    let force_public = cfg!(feature = "public") || args.iter().any(|a| a == "--public");
+    let mut imports=Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if matches!(arg.as_str(),"--import"|"--pack") {
+            imports.push(args.get(i+1).ok_or("请在 --import 后指定文件或文件夹")?.clone());
+        } else if let Some(path)=arg.strip_prefix("--import=").or_else(||arg.strip_prefix("--pack=")) {
+            imports.push(path.into());
+        }
+    }
+    let force_public = cfg!(feature = "public") || args.iter().any(|a| a == "--public") || !imports.is_empty();
     let data_dir = arg_value(&args, &["--data-dir"]);
-    let import_arg = arg_value(&args, &["--import", "--pack"]);
     let cwd = env::current_dir().map_err(|e| format!("无法读取当前目录  {e}"))?;
     let local_assets = cwd.join("assets/catalog.json").is_file();
     let public = if !force_public && data_dir.is_none() && local_assets {
@@ -175,25 +181,38 @@ pub fn prepare() -> Result<Runtime, String> {
         true
     };
     let root = env::current_dir().map_err(|e| format!("无法读取数据目录  {e}"))?;
-    let mut pending = read_pending_path(&root);
-    if let Some(file) = import_arg {
+    let mut pending = Vec::new();
+    if imports.is_empty() && public && let Some(path)=read_pending_path(&root) {pending.push(path);}
+    for file in imports {
         let file = absolute(&PathBuf::from(file), &cwd);
-        if !file.is_file() {
+        if file.is_dir(){
+            let files=pack_directory(&file);
+            if files.is_empty(){return Err(format!("目录中没有资源包  {}",file.display()));}
+            pending.extend(files);
+        }else if file.is_file(){
+            pending.push(file);
+        }else{
             return Err(format!("找不到 AssetsPack: {}", file.display()));
         }
-        pending = Some(file);
     }
-    let needs_pack = !root.join("assets/catalog.json").is_file() || pending.is_some();
-    Ok(Runtime { root, needs_pack, public, pending_pack: pending })
+    let needs_pack = !root.join("assets/catalog.json").is_file() || !pending.is_empty();
+    Ok(Runtime { root, needs_pack, public, pending })
+}
+
+fn pack_directory(root:&Path)->Vec<PathBuf>{
+    let mut files:Vec<_>=fs::read_dir(root).into_iter().flatten().flatten().map(|e|e.path())
+        .filter(|p|p.is_file()&&is_pack_file(p)).collect();
+    files.sort();
+    files
 }
 
 /// Native picker used by both the import screen and Settings.
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub fn pick_pack() -> Option<PathBuf> {
+pub fn pick_packs() -> Vec<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("选择 OpPhilon AssetsPack")
+        .set_title("选择必备底包或章节包（可多选）")
         .add_filter("OpPhilon AssetsPack", PACK_EXTENSIONS)
-        .pick_file()
+        .pick_files().unwrap_or_default()
 }
 
 // The mobile builds have no desktop picker. Look only in the app's own
@@ -214,43 +233,35 @@ fn mobile_pack_in(root: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn pick_pack() -> Option<PathBuf> {
-    let root = env::current_dir().ok()?;
-    let pack = mobile_pack_in(&root);
+pub fn pick_packs() -> Vec<PathBuf> {
+    let Ok(root)=env::current_dir()else{return vec![];};
+    let files=mobile_packs(&root);
     #[cfg(target_os = "ios")]
-    if pack.is_none() && let Some(parent) = root.parent() && parent.ends_with("Documents") {
-        return mobile_pack_in(parent);
+    if files.is_empty() && let Some(parent) = root.parent() && parent.ends_with("Documents") {
+        return mobile_packs(parent);
     }
-    pack
+    files
+}
+
+#[cfg(any(test,target_os = "android", target_os = "ios"))]
+fn mobile_packs(root:&Path)->Vec<PathBuf>{
+    let files=pack_directory(&root.join("Packs"));
+    if !files.is_empty(){return files;}
+    if let Some(single)=mobile_pack_in(root){return vec![single];}
+    pack_directory(root).into_iter().filter(|f|f.file_name().and_then(|s|s.to_str())
+        .is_some_and(|s|s.starts_with("OpPhilon-AssetsPack-"))).collect()
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux",
               target_os = "android", target_os = "ios")))]
-pub fn pick_pack() -> Option<PathBuf> {
-    None
+pub fn pick_packs() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 pub fn is_pack_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| PACK_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v)))
-}
-
-/// Remember a pack for the next launch. Used by the Settings entry to avoid
-/// replacing files that the running game may still have open.
-pub fn stage_pack(path: &Path) -> Result<(), String> {
-    if !path.is_file() {
-        return Err("找不到选择的 AssetsPack".into());
-    }
-    if !is_pack_file(path) {
-        return Err("请选择 .zip、.pack 或 .assetspack 格式的 AssetsPack".into());
-    }
-    let path = fs::canonicalize(path).map_err(|e| format!("无法读取资源包路径  {e}"))?;
-    let file = pending_path();
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("无法保存资源包选择  {e}"))?;
-    }
-    fs::write(&file, path.to_string_lossy().as_bytes()).map_err(|e| format!("无法保存资源包选择  {e}"))
 }
 
 pub fn clear_pending() {
@@ -261,6 +272,8 @@ pub fn clear_pending() {
 #[serde(default, rename_all = "camelCase")]
 pub struct PackManifest {
     pub format: u32,
+    pub kind: String,
+    pub chapter: String,
     pub name: String,
     pub version: String,
     pub game: String,
@@ -274,6 +287,8 @@ impl Default for PackManifest {
     fn default() -> Self {
         Self {
             format: 1,
+            kind: String::new(),
+            chapter: String::new(),
             name: "OpPhilon AssetsPack".into(),
             version: "1.0".into(),
             game: "4.1.0".into(),
@@ -303,6 +318,7 @@ pub enum ImportProgress {
 
 #[derive(Clone, Debug)]
 enum WorkerMsg {
+    File(PathBuf,usize,usize),
     Progress(ImportProgress),
     Done,
     Failed(String),
@@ -362,8 +378,11 @@ fn validate_manifest(mut manifest: PackManifest) -> Result<PackManifest, String>
     if manifest.format == 0 {
         manifest.format = 1;
     }
-    if manifest.format != 1 {
-        return Err(format!("不支持的 AssetsPack 格式版本 {}", manifest.format));
+    match manifest.format {
+        1 if manifest.kind.is_empty() && manifest.chapter.is_empty() => {},
+        2 if manifest.kind=="base" && manifest.chapter.is_empty() => {},
+        2 if manifest.kind=="chapter" && chapters::safe_id(&manifest.chapter) => {},
+        _ => return Err(format!("不支持的 AssetsPack 格式版本 {} 或无效的章节标识", manifest.format)),
     }
     if manifest.name.trim().is_empty() {
         manifest.name = "OpPhilon AssetsPack".into();
@@ -416,7 +435,7 @@ fn scan_archive<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, file: &Pat
             return Err(format!("AssetsPack 不能包含符号链接: {rel}"));
         }
         let size = entry.size();
-        if !seen.insert(rel.clone()) {
+        if !seen.insert(rel.to_ascii_lowercase()) {
             return Err(format!("AssetsPack 包含重复文件: {rel}"));
         }
         if entries.len() >= 300_000 {
@@ -434,6 +453,11 @@ fn scan_archive<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, file: &Pat
     if entries.is_empty() {
         return Err("这不是有效的 AssetsPack：压缩包内没有 assets/ 目录".into());
     }
+    let mut manifest = manifest_choice.map(|(_, _, m)| m).unwrap_or_else(|| {
+        let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("AssetsPack");
+        PackManifest { name: name.into(), ..Default::default() }
+    });
+    let chapter = manifest.kind=="chapter";
     let mut missing = Vec::new();
     for required in [
         "catalog.json",
@@ -445,23 +469,22 @@ fn scan_archive<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, file: &Pat
         "font/medium.ttf",
         "font/bold.ttf",
     ] {
-        if !seen.contains(required) {
+        if (!chapter || required=="catalog.json") && !seen.contains(required) {
             missing.push(required);
         }
     }
-    if !has_ui {
+    if manifest.kind=="base" && !seen.contains("chapters.json") {
+        missing.push("chapters.json");
+    }
+    if !chapter && !has_ui {
         missing.push("ui/");
     }
-    if !has_songs {
+    if !chapter && !has_songs {
         missing.push("songs/");
     }
     if !missing.is_empty() {
         return Err(format!("AssetsPack 缺少必要资源: {}", missing.join("、")));
     }
-    let mut manifest = manifest_choice.map(|(_, _, m)| m).unwrap_or_else(|| {
-        let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("AssetsPack");
-        PackManifest { name: name.into(), ..Default::default() }
-    });
     manifest.files = total_files as u64;
     manifest.bytes = total_bytes;
     Ok(Scan { entries, total_bytes, total_files, manifest })
@@ -501,13 +524,13 @@ fn check_reference(assets: &Path, value: &str, context: &str, errors: &mut Vec<S
         return;
     }
     let normalized = value.replace('\\', "/");
-    if normalized.starts_with("assets/") {
+    if clean_components(&normalized).is_err() || Path::new(value).is_absolute() {
+        errors.push(format!("{context} 仍引用包外路径: {value}"));
+    } else if normalized.starts_with("assets/") {
         let rel = &normalized["assets/".len()..];
         if rel.split('/').any(|p| p == "..") || !assets.join(rel).is_file() {
             errors.push(format!("{context} 引用的文件不存在: {value}"));
         }
-    } else if Path::new(value).is_absolute() || normalized.contains(':') {
-        errors.push(format!("{context} 仍引用包外路径: {value}"));
     } else if !assets.join(&normalized).is_file() {
         errors.push(format!("{context} 引用的文件不存在: {value}"));
     }
@@ -534,8 +557,8 @@ fn walk_references(assets: &Path, value: &serde_json::Value, context: &str, erro
     }
 }
 
-fn validate_staged(staging: &Path) -> Result<(), String> {
-    missing_in_staging(staging)?;
+fn validate_staged(staging: &Path, root: &Path, manifest:&PackManifest) -> Result<(), String> {
+    if manifest.kind!="chapter" {missing_in_staging(staging)?;}
     let assets = staging.join("assets");
     for (name, optional) in [("catalog.json", false), ("extra/catalog.json", true)] {
         let path = assets.join(name);
@@ -561,7 +584,7 @@ fn validate_staged(staging: &Path) -> Result<(), String> {
             return Err(format!("AssetsPack 资源不完整：{}{more}", errors.join("；")));
         }
     }
-    Ok(())
+    chapters::validate(root,&assets,manifest)
 }
 
 fn timestamp() -> u128 {
@@ -579,7 +602,7 @@ fn cleanup_staging(root: &Path) {
     }
 }
 
-/// Extract, validate and atomically install an AssetsPack into `root/assets`.
+/// Extract and validate before replacing only the selected installation.
 pub fn import_pack(
     pack: &Path,
     root: &Path,
@@ -588,12 +611,16 @@ pub fn import_pack(
     if !pack.is_file() {
         return Err(format!("找不到 AssetsPack: {}", pack.display()));
     }
+    if root.join("src/app.rs").is_file() && root.join("Cargo.toml").is_file(){
+        return Err("开发目录中的素材不会被覆盖。请在 Public 版或独立数据目录中导入资源包。".into());
+    }
     report(ImportProgress::Opening);
     fs::create_dir_all(root).map_err(|e| format!("无法创建数据目录 {}  {e}", root.display()))?;
     cleanup_staging(root);
     let file = fs::File::open(pack).map_err(|e| format!("无法打开 AssetsPack  {}  {e}", pack.display()))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("AssetsPack 不是有效的 ZIP 压缩包  {e}"))?;
     let scan = scan_archive(&mut archive, pack)?;
+    chapters::check_target(root,&scan.manifest)?;
     #[cfg(windows)]
     {
         use windows::{core::HSTRING, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
@@ -661,13 +688,21 @@ pub fn import_pack(
             current: String::new(),
         });
         report(ImportProgress::Validating);
-        validate_staged(&staging)?;
+        validate_staged(&staging,root,&scan.manifest)?;
         let mut manifest = scan.manifest.clone();
         manifest.files = files as u64;
         manifest.bytes = done;
         manifest = validate_manifest(manifest)?;
         report(ImportProgress::Installing);
-        let assets = root.join("assets");
+        let chapter=manifest.kind=="chapter";
+        let manifest_json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+        let assets = if chapter {
+            let dir=root.join("chapters");
+            fs::create_dir_all(&dir).map_err(|e|format!("无法创建章节目录  {e}"))?;
+            fs::write(staging_assets.join(chapters::RECEIPT),&manifest_json)
+                .map_err(|e|format!("无法写入章节信息  {e}"))?;
+            dir.join(&manifest.chapter)
+        } else { root.join("assets") };
         let backup = root.join(format!(".assets-old-{}", timestamp()));
         let had_old = assets.exists();
         if had_old {
@@ -680,8 +715,7 @@ pub fn import_pack(
             }
             return Err(format!("无法安装资源包  {e}"));
         }
-        let manifest_json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-        if let Err(e) = fs::write(root.join(INSTALLED_MANIFEST_FILE), manifest_json) {
+        if !chapter && let Err(e) = fs::write(root.join(INSTALLED_MANIFEST_FILE), manifest_json) {
             let _ = fs::remove_dir_all(&assets);
             if had_old {
                 let _ = fs::rename(&backup, &assets);
@@ -703,100 +737,80 @@ pub fn import_pack(
     result
 }
 
-fn text_width(font: Option<&Font>, text: &str, size: f32) -> f32 {
-    if text.is_empty() {
-        return 0.;
-    }
-    measure_text(text, font, size.max(1.) as u16, 1.0).width
-}
-
-fn text(
-    font: Option<&Font>,
-    value: &str,
-    x: f32,
-    y: f32,
-    size: f32,
-    color: Color,
-    align: f32,
-    max_width: f32,
-) {
-    if value.is_empty() || color.a <= 0.001 {
-        return;
-    }
-    let width = text_width(font, value, size);
-    let scale = if max_width > 0. && width > max_width { max_width / width.max(0.001) } else { 1. };
-    let x = x - width * scale * align;
-    let params = TextParams { font, font_size: size.max(1.) as u16, font_scale: scale, color, ..Default::default() };
-    // `draw_text_ex` treats y as the baseline; this helper consistently places
-    // the top of the glyph box at y so layouts stay readable.
-    draw_text_ex(value, x, y + size * scale, params);
-}
-
-fn wrap_text(font: Option<&Font>, value: &str, size: f32, max_width: f32) -> Vec<String> {
+// The shared Noto family is embedded, so the same glyphs work even before
+// the first AssetsPack is installed or if its legacy font files are missing.
+fn wrap_text(value: &str, size: f32, max_width: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
+    let mut width = 0.;
     for ch in value.chars() {
-        if ch == '\n' {
+        let advance = crate::ui::text_width(ch.encode_utf8(&mut [0; 4]), size);
+        if ch == '\n' || (width + advance > max_width && !line.is_empty()) {
             lines.push(std::mem::take(&mut line));
-            continue;
+            width = 0.;
         }
-        let mut candidate = line.clone();
-        candidate.push(ch);
-        if text_width(font, &candidate, size) > max_width && !line.is_empty() {
-            lines.push(std::mem::take(&mut line));
+        if ch != '\n' {
+            line.push(ch);
+            width += advance;
         }
-        line.push(ch);
     }
-    if !line.is_empty() {
-        lines.push(line);
-    }
+    if !line.is_empty() { lines.push(line); }
     lines
-}
-
-struct ImportScreen {
-    font: Option<Font>,
-}
-impl ImportScreen {
-    fn new() -> Self {
-        // Prefer the native regular weight; the bundled variable font defaults to Thin.
-        let font = env::var_os("WINDIR").and_then(|dir| fs::read(PathBuf::from(dir).join("Fonts/msyh.ttc")).ok())
-            .and_then(|bytes| load_ttf_font_from_bytes(&bytes).ok())
-            .or_else(|| load_ttf_font_from_bytes(EMBEDDED_FONT).ok());
-        Self { font }
-    }
-    fn font(&self) -> Option<&Font> {
-        self.font.as_ref()
-    }
 }
 
 enum State {
     Idle { error: Option<String> },
-    Importing { file: PathBuf, rx: mpsc::Receiver<WorkerMsg>, progress: ImportProgress, started: Instant },
+    Importing { file: PathBuf, index:usize, total:usize, rx: mpsc::Receiver<WorkerMsg>, progress: ImportProgress, started: Instant },
 }
 
-fn start_import(state: &mut State, file: PathBuf, root: PathBuf) {
-    if !file.is_file() {
-        *state = State::Idle { error: Some(format!("找不到所选 AssetsPack: {}", file.display())) };
-        return;
-    }
-    let (tx, rx) = mpsc::channel();
-    let pack = file.clone();
-    std::thread::spawn(move || {
-        let progress_tx = tx.clone();
-        let mut report = |event| {
-            let _ = progress_tx.send(WorkerMsg::Progress(event));
-        };
-        let outcome = import_pack(&pack, &root, &mut report);
-        match outcome {
-            Ok(_manifest) => {
-                let _ = tx.send(WorkerMsg::Done);
+fn import_order(files:Vec<PathBuf>,root:&Path)->Result<Vec<PathBuf>,String>{
+    // Inspect actual manifests first. A renamed Base ZIP must still install
+    // before every chapter, even if the OS returned it last.
+    let mut base=None;
+    let mut chapters=Vec::new();
+    let mut names=HashSet::new();
+    for file in files {
+        let open=fs::File::open(&file).map_err(|e|format!("无法打开 {}  {e}",file.display()))?;
+        let mut archive=ZipArchive::new(open).map_err(|e|format!("不是有效的 ZIP  {}  {e}",file.display()))?;
+        let manifest=scan_archive(&mut archive,&file).map_err(|e|format!("{}  {e}",file.display()))?.manifest;
+        if manifest.kind=="chapter"{
+            if !names.insert(manifest.chapter.to_ascii_lowercase()){
+                return Err(format!("选择了多个 {} 章节包，请保留一个版本。",manifest.chapter));
             }
-            Err(error) => {
-                let _ = tx.send(WorkerMsg::Failed(error));
-            }
+            chapters.push((file,manifest));
+        }else if base.replace((file,manifest)).is_some(){
+            return Err("一次只能选择一个底包或旧版整包。".into());
         }
+    }
+    for (_,part) in &chapters{
+        if let Some((_,m))=&base{
+            if m.kind!="base"||m.game!=part.game||m.version!=part.version{
+                return Err(format!("{} 与选择的底包不匹配。",part.chapter));
+            }
+        }else{
+            chapters::check_target(root,part)?;
+        }
+    }
+    Ok(base.into_iter().chain(chapters).map(|(file,_)|file).collect())
+}
+
+fn start_import(state:&mut State, files:Vec<PathBuf>,root:PathBuf){
+    let Some(file)=files.first().cloned()else{return;};
+    let total=files.len();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let run=|| -> Result<(),String>{
+            for (i,path) in import_order(files,&root)?.into_iter().enumerate(){
+                let _=tx.send(WorkerMsg::File(path.clone(),i+1,total));
+                let mut report=|event|{let _=tx.send(WorkerMsg::Progress(event));};
+                import_pack(&path,&root,&mut report).map_err(|e|
+                    format!("{}  {e}",path.file_name().unwrap_or_default().to_string_lossy()))?;
+            }
+            Ok(())
+        };
+        let _=tx.send(match run(){Ok(())=>WorkerMsg::Done,Err(e)=>WorkerMsg::Failed(e)});
     });
-    *state = State::Importing { file, rx, progress: ImportProgress::Opening, started: Instant::now() };
+    *state = State::Importing { file, index:1,total,rx, progress: ImportProgress::Opening, started: Instant::now() };
 }
 
 struct UiAction {
@@ -815,17 +829,16 @@ fn check_space(required: u64, available: u64) -> Result<(), String> {
 }
 
 // A single column with a shared left edge, including the action hit boxes.
-fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAction {
+fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
     let blue = color_u8!(0, 119, 212, 255);
     clear_background(blue);
     let b = crate::ui::bounds();
-    let font = screen.font();
     let portrait = b.h > b.w;
     let k = (b.h / 1050.).clamp(1., 1.45);
     let x = b.x + (b.w * if portrait { 0.08 } else { 0.145 }).min(570.);
     let top = b.y + (b.h - 730. * k) * 0.42;
     let width = (b.right() - x - b.w * 0.07).min(1130. * k);
-    let line = |s:&str, y:f32, size:f32| text(font,s,x,top+y*k,size*k,WHITE,0.,width);
+    let line = |s:&str, y:f32, size:f32| crate::ui::fit(s,x,top+(y+size*0.59)*k,size*k,width,WHITE);
     let mut action = UiAction { choose:false, skip:false };
     let busy = matches!(state, State::Importing { .. });
     let extracting = matches!(state, State::Importing { progress: ImportProgress::Extracting { .. }, .. });
@@ -850,14 +863,14 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
             } else if error.is_some() {
                 ("OpPhilon 无法载入游戏资源。", "请检查资源包是否完整，或选择其他 AssetsPack。", "ASSETS_IMPORT_FAILED")
             } else if existing {
-                ("OpPhilon 已安装游戏资源。", "你可以更换 AssetsPack，也可以继续使用现有资源。", "ASSETS_PACK_INSTALLED")
+                ("OpPhilon 已安装游戏资源。", "可以单独添加或更新章节包，已安装的其他章节会保留。", "ASSETS_PACK_INSTALLED")
             } else if cfg!(any(target_os = "android", target_os = "ios")) {
-                ("OpPhilon 找不到游戏资源。", "将 AssetsPack.zip 放入下方数据目录，然后点按「读取资源包」。", "ASSETS_PACK_REQUIRED")
+                ("请安装必备底包。", "将底包和需要的章节包放入下方目录的 Packs 文件夹，再点「读取资源包」。", "ASSETS_PACK_REQUIRED")
             } else {
-                ("OpPhilon 找不到游戏资源。", "将 AssetsPack 拖到此窗口，或选择本地文件。导入完成后，游戏会自动启动。", "ASSETS_PACK_REQUIRED")
+                ("请安装必备底包。", "可同时选择或拖入底包和多个章节包，也可以稍后在章节页添加。", "ASSETS_PACK_REQUIRED")
             };
             line(heading,209.,43.);
-            for (i,row) in wrap_text(font,hint,31.*k,width).iter().take(2).enumerate() {
+            for (i,row) in wrap_text(hint,31.*k,width).iter().take(2).enumerate() {
                 line(row,285.+i as f32*45.,31.);
             }
             let button = |dx:f32,w:f32,label:&str| {
@@ -865,7 +878,7 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
                 let hover = r.contains(crate::ui::mouse());
                 if hover { draw_rectangle(r.x,r.y,r.w,r.h,WHITE); }
                 draw_rectangle_lines(r.x,r.y,r.w,r.h,4.*k,WHITE);
-                text(font,label,r.center().x,r.center().y-17.*k,27.*k,if hover {blue} else {WHITE},0.5,r.w-26.*k);
+                crate::ui::middle(label,r.center().x,r.center().y,27.*k,r.w-26.*k,if hover {blue} else {WHITE});
                 crate::ui::activated(|p|r.contains(p))
             };
             let choose = if cfg!(any(target_os="android",target_os="ios")) { "读取资源包" }
@@ -874,7 +887,7 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
             action.skip = existing && button(351.,270.,"使用现有资源");
             if let Some(e) = error {
                 let brief:String=e.chars().take(240).collect();
-                for (i,row) in wrap_text(font,&brief,23.*k,width).iter().take(3).enumerate() {
+                for (i,row) in wrap_text(&brief,23.*k,width).iter().take(3).enumerate() {
                     line(row,509.+i as f32*32.,23.);
                 }
             } else {
@@ -882,9 +895,9 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
             }
             code
         }
-        State::Importing { file, progress, started, .. } => {
-            line("OpPhilon 正在导入游戏资源。",209.,43.);
-            line("完成后游戏会自动启动。请保持窗口打开。",285.,31.);
+        State::Importing { file, index, total, progress, started, .. } => {
+            line(&format!("正在导入资源包    {index} / {total}"),209.,43.);
+            line(&file.file_name().unwrap_or_default().to_string_lossy(),285.,31.);
             match progress {
                 ImportProgress::Extracting { done,total,files,total_files,current } => {
                     let fraction = *done as f64 / (*total).max(1) as f64;
@@ -900,7 +913,7 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
                         _ => "正在清理旧资源",
                     };
                     line(&format!("{}{}",label,".".repeat(1+(started.elapsed().as_millis()/400%3) as usize)),390.,38.);
-                    line(&file.file_name().unwrap_or_default().to_string_lossy(),469.,25.);
+                    line("完成后自动返回游戏，请保持窗口打开。",469.,25.);
                 }
             }
             "ASSETS_IMPORTING"
@@ -986,6 +999,69 @@ mod tests {
     fn write_pack_owned(path: &Path, files: &[(String, Vec<u8>)]) {
         let borrowed: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
         write_pack(path, &borrowed);
+    }
+
+    fn song(id:&str,chapter:&str)->String {
+        let path="assets/songs/000/IN.json";
+        serde_json::json!([{"id":id,"chapter":chapter,"title":id,"chapter_label":chapter,
+            "composer":"","illustrator":"","audio":path,"cover":path,"thumb":path,"blur":path,
+            "preview_start":0.0,"preview_end":1.0,"charts":[{"difficulty":"IN","level":1.0,
+            "charter":"","path":path}]}]).to_string()
+    }
+
+    #[test]
+    fn split_base_only_chapter_replace_and_invalid_updates(){
+        let temp=TempRoot::new("chapters");
+        let root=temp.0.join("app");
+        let folder=temp.0.join("Packs");
+        fs::create_dir(&folder).unwrap();
+        let base=folder.join("z.zip");
+        let chapter=folder.join("a.pack");
+        let mut files=pack_files(&song("Introduction","Introduction"));
+        let manifest=|kind:&str,id:&str,version:&str|serde_json::json!({
+            "format":2,"version":version,"kind":kind,"chapter":id,"game":"4.1.0"}).to_string().into_bytes();
+        for (name,data) in &mut files{
+            match name.as_str(){
+                "assetspack.json"=>*data=manifest("base","","1"),
+                "assets/tips.json"|"assets/avatars.json"=>*data=br#"["one"]"#.to_vec(),
+                _=>{}
+            }
+        }
+        files.push(("assets/chapters.json".into(),br#"{"version":"1","game":"4.1.0","original_count":2,
+            "order":["A","Introduction"],"chapters":[{"id":"Single","label":"Single","songs":["A"]}]}"#.to_vec()));
+        write_pack_owned(&base,&files);
+        let part=|id:&str,version:&str,music:&str|{
+            write_pack(&chapter,&[("assetspack.json",manifest("chapter",id,version)),
+                ("assets/catalog.json",song(music,id).into_bytes()),("assets/songs/000/IN.json",b"chapter".to_vec())]);
+        };
+        part("Single","1","A");
+        assert!(import_pack(&chapter,&root,&mut |_|{}).unwrap_err().contains("底包"));
+        let order=import_order(mobile_packs(&temp.0),&root).unwrap();
+        assert_eq!(order,[base.clone(),chapter.clone()]);
+        let install=|path:&Path|import_pack(path,&root,&mut |_|{});
+        install(&base).unwrap();
+        let load=||{
+            let mut songs:Vec<crate::data::Song>=serde_json::from_slice(&fs::read(root.join("assets/catalog.json")).unwrap()).unwrap();
+            let mount=chapters::mount(&root,&mut songs).unwrap();
+            assert_eq!(mount.labels.len(),1);
+            assert!(mount.skipped.is_empty());
+            songs
+        };
+        assert_eq!(load()[0].id,"Introduction");
+        install(&chapter).unwrap();
+        install(&chapter).unwrap();
+        install(&base).unwrap();
+        let songs=load();
+        assert_eq!(songs.len(),2);
+        assert_eq!(songs[0].id,"A");
+        assert_eq!(songs[0].charts[0].path,"chapters/Single/songs/000/IN.json");
+        assert_eq!(fs::read(root.join(&songs[1].cover)).unwrap(),b"{}");
+        for (id,v,name) in [("../save","1","A"),("Other","1","A"),("Single","2","A"),("Single","1","X")]{
+            part(id,v,name);
+            assert!(install(&chapter).is_err());
+            assert_eq!(load()[0].id,"A");
+            assert_eq!(fs::read(root.join(&songs[0].audio)).unwrap(),b"chapter");
+        }
     }
 
     #[test]
@@ -1079,6 +1155,11 @@ fn poll_worker(state: &mut State) -> Result<bool, ()> {
     }
     for message in messages {
         match message {
+            WorkerMsg::File(path,i,n)=>{
+                if let State::Importing{file,index,total,..}=state{
+                    *file=path;*index=i;*total=n;
+                }
+            }
             WorkerMsg::Progress(progress) => {
                 if let State::Importing { progress: current, .. } = state {
                     *current = progress;
@@ -1101,12 +1182,12 @@ fn poll_worker(state: &mut State) -> Result<bool, ()> {
 /// First-run import screen. Returns true when assets are ready to load.
 pub async fn import_screen(
     runtime: &Runtime,
-    mut auto_pack: Option<PathBuf>,
+    mut files: Vec<PathBuf>,
     initial_error: Option<String>,
 ) -> bool {
     crate::ui::set_layout(Layout::Wide);
     let _ = env::set_current_dir(&runtime.root);
-    let screen = ImportScreen::new();
+    let allow_return=initial_error.is_none();
     let mut state = State::Idle { error: initial_error };
     loop {
         clear_background(BLACK);
@@ -1116,35 +1197,34 @@ pub async fn import_screen(
         }
         if matches!(state, State::Idle { .. }) && is_key_pressed(KeyCode::Escape) {
             crate::assets_pack::clear_pending();
-            return false;
+            return allow_return&&runtime.assets_present();
         }
         for dropped in get_dropped_files() {
             let Some(path) = dropped.path else { continue };
             if !matches!(state, State::Idle { .. }) {
                 continue;
             }
-            if is_pack_file(&path) {
-                auto_pack = Some(path);
+            if path.is_dir(){
+                files.extend(pack_directory(&path));
+            }else if is_pack_file(&path) {
+                files.push(path);
             } else {
                 state = State::Idle { error: Some("请导入 .zip、.pack 或 .assetspack 格式的 AssetsPack".into()) };
             }
         }
-        if matches!(state, State::Idle { .. })
-            && let Some(path) = auto_pack.take()
-        {
-            start_import(&mut state, path, runtime.root.clone());
+        if matches!(state, State::Idle { .. }) && !files.is_empty() {
+            start_import(&mut state, std::mem::take(&mut files), runtime.root.clone());
         }
-        let action = draw_screen(&screen, runtime, &state);
+        let action = draw_screen(runtime, &state);
         if action.choose && matches!(state, State::Idle { .. }) {
-            if let Some(path) = pick_pack() {
-                start_import(&mut state, path, runtime.root.clone());
-            } else if cfg!(any(target_os="android",target_os="ios")) {
-                state = State::Idle { error: Some("未找到唯一的资源包。请将要导入的文件命名为 AssetsPack.zip，放入下方数据目录后重试。".into()) };
+            files=pick_packs();
+            if files.is_empty() && cfg!(any(target_os="android",target_os="ios")) {
+                state = State::Idle { error: Some("请将必备底包或章节包放入下方数据目录内的 Packs 文件夹。".into()) };
             }
         }
         if action.skip && matches!(state, State::Idle { .. }) {
             clear_pending();
-            return true;
+            return allow_return||crate::data::Data::load().is_ok();
         }
         match poll_worker(&mut state) {
             Ok(true) => {

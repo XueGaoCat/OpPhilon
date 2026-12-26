@@ -8,6 +8,7 @@ pub struct Settings {
     pub edit:String,pub test:bool,pub filter:usize, pub options:Scroll,
     pub handle:Option<usize>,pub tab_from:Option<usize>,pub tab_start:f32,
     pub last_phase:Option<f32>,pub editing:Option<Profile>,
+    pub(super) calibration_marks:Vec<(f32,f32)>,
 }
 const Y_POS:[f32;6]=[238.5,446.9,634.4,926.,1113.5,1301.];
 const LAST:f32=929.;
@@ -58,10 +59,27 @@ impl OptionsLayout {
         p.col(inset,p.w-2.*inset)
     }
     fn visible(self,y:f32)->bool{(135.0..self.bottom()).contains(&y)}
+    fn preview_edge(self,y:f32)->f32{self.edge(0.)+1.-slant(y)}
+    fn tap_y(self,phase:f32)->f32{self.height*0.8+(phase-1.)*(720.-66.*self.k)}
+}
+// Snapshot the note's phase on pointer down. The mark stays at that height
+// during its animation even if the song loops or the offset is adjusted.
+fn calibration_mark(age:f32)->(f32,f32){
+    let spread=1.-(1.-age/0.15).clamp(0.,1.).powi(3);
+    let opacity=((0.68-age)/0.34).clamp(0.,1.);
+    (spread,opacity)
 }
 const CAPTIONS:[&str;6]=["谱面延时","按键缩放","背景亮度","音乐音量","界面音效音量","打击音效音量"];
 const TAB_NAMES:[&str;3]=["游玩","账号与统计","其他"];
 const TAB_CENTER:[f32;3]=[336.,529.,722.5];
+
+fn platform_name()->&'static str {
+    match std::env::consts::OS {
+        "windows"=>"Windows","android"=>"Android","ios"=>"iOS",
+        "macos"=>"macOS","linux"=>"Linux","freebsd"=>"FreeBSD",
+        other=>other,
+    }
+}
 
 fn render_slider(p:&mut Profile,i:usize,y:f32,captured:bool,layout:OptionsLayout){
     let bar=layout.track(y);
@@ -169,6 +187,7 @@ impl App{
         if tab==0||s.calibrate{
             self.audio.bgm(if tab==0{"Calibration"}else{"ChapterSelect0"});
             s.last_phase=None;
+            s.calibration_marks.clear();
         }
         s.calibrate=tab==0;
         self.sound("Tap1");
@@ -274,7 +293,7 @@ impl App{
         let sc=&mut self.settings.options;
         if !sc.tracking && sc.target()>limit {sc.to(limit);}
         let active=pointer_start();
-        if interactive && pressed() && layout.visible(active.y) && active.x<layout.edge(0.)+1.-slant(active.y){
+        if interactive && pressed() && layout.visible(active.y) && active.x<layout.preview_edge(active.y){
             self.settings.handle=Y_POS.iter().enumerate().position(|(i,y)|layout.handle(i,*y-sc.pos).contains(active));
             if self.settings.handle.is_none(){sc.start();}
         }
@@ -313,16 +332,33 @@ impl App{
         if toggled{self.audio.fx("Tap1",fx);}
         if released()||!down(){self.settings.handle=None;}
         let line=layout.height*0.8;
-        let x=layout.edge(0.)+1.-slant(line);
+        let x=layout.preview_edge(line);
         let b=bounds();
         let center_x=b.x+b.w*0.75;
         let color=if p.fc_indicator{color_u8!(255,248,169,255)}else{WHITE};
         draw_line(x,line,b.x+b.w,line,6.+layout.k,ui::fade(color));
+        let y=layout.tap_y(phase);
+        let marks=&mut self.settings.calibration_marks;
+        let now=self.page_time;
+        marks.retain(|&(start,_)|(0.0..0.68).contains(&(now-start)));
+        if pressed() && self.settings.tab==0 && self.settings.tab_from.is_none()
+            && b.contains(active) && active.x>=layout.preview_edge(active.y)
+            && (b.y..=b.y+b.h).contains(&y)
+        {
+            marks.push((now,phase));
+        }
+        for &(start,frozen) in marks.iter(){
+            let (spread,alpha)=calibration_mark(now-start);
+            let y=layout.tap_y(frozen);
+            let half=play::CALIBRATION_NOTE_WIDTH*p.scale*0.5;
+            let reach=half+(b.w-half)*spread;
+            draw_line((center_x-reach).max(layout.preview_edge(y)),y,
+                (center_x+reach).min(b.x+b.w),y,6.+layout.k,ui::fade(a(WHITE,alpha)));
+        }
         if crossed&&p.hit_enabled{self.audio.fx("CalibrationHit",p.hits);}
         let width=play::CALIBRATION_NOTE_WIDTH*p.scale;
         if phase<1. {
-            let speed=720.-66.*layout.k;
-            icon("Tap2",center_x,line-(1.-phase)*speed,width,WHITE);
+            icon("Tap2",center_x,y,width,WHITE);
         }else if p.fx {
             p.hit_style.draw(vec2(center_x,line),width,phase-1.,true,(clock/2.).floor().to_bits());
         }
@@ -408,7 +444,7 @@ impl App{
         icon("Phigros",601.,276.,361.,WHITE);
         draw_line(846.,234.,846.,318.,1.,a(WHITE,0.23));
         label("Version   4.1.0",910.,257.,21.,a(WHITE,0.62));
-        label("Device   Windows",910.,301.,21.,a(WHITE,0.62));
+        label(&format!("Device   {}",platform_name()),910.,301.,21.,a(WHITE,0.62));
         for (j,k) in ["音频问题疑难解答","观看教学","关于我们","开源许可证","隐私说明","本地数据"].iter().enumerate(){
             let row=(j%3) as f32;
             let y=531.+row*83.33;
@@ -430,21 +466,16 @@ impl App{
         let pack=Plate::new(300.,835.,183.,46.);
         pack.fill(if pack.hover(){a(WHITE,0.18)}else{a(BLACK,0.44)});
         pack.caption("资源包",21.,WHITE);
-        if pack.clicked(){
-            if let Some(file)=crate::assets_pack::pick_pack(){
-                match crate::assets_pack::stage_pack(&file){
-                    Ok(())=>{self.sound("Tap1");self.notice("已选择 AssetsPack，下次启动时自动导入");}
-                    Err(e)=>self.notice(format!("无法选择资源包  {e}")),
-                }
-            }else if cfg!(any(target_os="android",target_os="ios")){
-                self.notice("请将 AssetsPack.zip 放入应用数据目录后重试");
-            }
-        }
+        if pack.clicked(){self.sound("Tap1");self.choose_packs();return;}
         let skins=Plate::new(497.,835.,183.,46.);
         skins.fill(if skins.hover(){a(WHITE,0.18)}else{a(BLACK,0.44)});
         skins.caption("材质包",21.,WHITE);
         if skins.clicked(){self.open_skins();return;}
-        right("©2019–2026 Pigeon Games, All rights Reserved.",1285.,852.,18.,a(WHITE,0.60));
+        let font=Plate::new(694.,835.,183.,46.);
+        font.fill(if font.hover(){a(WHITE,0.18)}else{a(BLACK,0.44)});
+        font.caption("字体",21.,WHITE);
+        if font.clicked(){self.open_fonts();return;}
+        middle("©2019–2026 Pigeon Games, All rights Reserved.",1099.,854.,17.,392.,a(WHITE,0.60));
     }
 
     fn settings_modal(&mut self){

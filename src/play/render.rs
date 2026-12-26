@@ -92,12 +92,14 @@ impl Play {
         let width=105.;
         let pos=|i|vec2(838.+i as f32*134.,y);
         if let Some(pack)=custom{
+            crate::skin::blend::draw(||{
             for (i,tex) in [&pack.notes[0][0],&pack.notes[1][1],&pack.notes[0][2]].into_iter().enumerate(){
                 let height=width*tex.height()/tex.width();
                 sprite(tex,pos(i),vec2(width,height).min(vec2(width,58.)),0.,WHITE);
             }
             draw_custom_hold(pack,1,pos(3),vec2(0.,-1.),34.,width,0.,WHITE,true);
             pack.draw_hit(pos(0),width,age%pack.info.hit_fx_duration,true,0.,72);
+            });
         }else{
             SKIN.with(|s|{
                 let skin=s.get_or_init(Skin::load);
@@ -117,6 +119,7 @@ impl Play {
         let now = time - self.offset;
         let scale = scale.clamp(0.35, 2.5)*if self.community{PHIRA_SCALE}else{1.};
         let poses = self.poses(now);
+        let chart_height = crate::ui::bounds().h;
         crate::skin::with_active(|custom| {
         let color = if !self.fc_indicator || self.stats.miss + self.stats.bad != 0 {
             WHITE
@@ -143,15 +146,16 @@ impl Play {
                     });
                 }
             }else{
-                let extent=pose.axis*(line.half_length(self.community)*size.x);
-                let a=pose.origin-extent;
-                let b=pose.origin+extent;
-                let width=size.y.abs()*if !self.community{6.}else if line.native(){6.75}else{8.};
+                let (extent,thickness)=line.stroke(self.community,pose.axis,chart_height);
+                let a=pose.origin-extent*size.x;
+                let b=pose.origin+extent*size.x;
+                let width=size.y.abs()*thickness;
                 draw_line(a.x,a.y,b.x,b.y,width,visuals.color(now,custom.filter(|_|color!=WHITE).map_or(color,|s|s.fx_color(self.stats.good==0)).with_alpha(1.)).with_alpha(pose.alpha));
             }
         }
         SKIN.with(|s| {
             let skin = s.get_or_init(Skin::load);
+            let render=||{
             let order:&[&[Kind]]=if self.community{
                 &[&[Kind::Hold],&[Kind::Drag],&[Kind::Tap],&[Kind::Flick]]
             }else{
@@ -180,6 +184,8 @@ impl Play {
                     effect.render(now, scale, skin,style,custom);
                 }
             }
+            };
+            if custom.is_some(){crate::skin::blend::draw(render);}else{render();}
         });
         });
     }
