@@ -152,6 +152,24 @@ fn read_pending_path(root: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+fn enter_data_root(root:&Path)->Result<(),String>{
+    fs::create_dir_all(root).map_err(|e|format!("无法创建数据目录 {}  {e}",root.display()))?;
+    env::set_current_dir(root).map_err(|e|format!("无法进入数据目录 {}  {e}",root.display()))
+}
+
+/// Fallbacks for a locked-down Windows profile where `%LOCALAPPDATA%` cannot
+/// be created. The EXE directory keeps a single-file distribution portable;
+/// the temp directory is the last resort for a read-only install folder.
+fn fallback_data_roots()->Vec<PathBuf>{
+    let mut roots=Vec::new();
+    if let Ok(exe)=env::current_exe()&&let Some(dir)=exe.parent(){
+        roots.push(dir.join("OpPhilonData"));
+    }
+    if let Ok(cwd)=env::current_dir(){roots.push(cwd.join("OpPhilonData"));}
+    roots.push(env::temp_dir().join("OpPhilon"));
+    roots
+}
+
 /// Resolve the data root and switch the process working directory into it.
 /// A developer checkout with `assets/catalog.json` keeps using that checkout.
 pub fn prepare() -> Result<Runtime, String> {
@@ -171,13 +189,22 @@ pub fn prepare() -> Result<Runtime, String> {
     let public = if !force_public && data_dir.is_none() && local_assets {
         false
     } else {
-        let root = if let Some(dir) = data_dir {
-            absolute(&PathBuf::from(dir), &cwd)
-        } else {
-            default_data_root()
-        };
-        fs::create_dir_all(&root).map_err(|e| format!("无法创建数据目录 {}  {e}", root.display()))?;
-        env::set_current_dir(&root).map_err(|e| format!("无法进入数据目录 {}  {e}", root.display()))?;
+        let preferred=if let Some(dir)=data_dir{absolute(&PathBuf::from(dir),&cwd)}else{default_data_root()};
+        let mut candidates=vec![preferred];
+        if arg_value(&args,&["--data-dir"]).is_none(){
+            candidates.extend(fallback_data_roots());
+        }
+        let mut last_error=None;
+        let mut entered=false;
+        for root in candidates{
+            match enter_data_root(&root){
+                Ok(())=>{entered=true;break;},
+                Err(error)=>{last_error=Some(error);},
+            }
+        }
+        if !entered {
+            return Err(last_error.unwrap_or_else(||"无法进入数据目录".into()));
+        }
         true
     };
     let root = env::current_dir().map_err(|e| format!("无法读取数据目录  {e}"))?;

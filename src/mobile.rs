@@ -168,7 +168,7 @@ mod imp {
         UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle,
         UIApplication,
     };
-    use std::ffi::c_void;
+    use dispatch2::DispatchQueue;
     use std::ptr::NonNull;
     use std::sync::Mutex;
 
@@ -183,16 +183,6 @@ mod imp {
         initial: String,
     }
 
-    #[link(name = "System")]
-    unsafe extern "C" {
-        fn dispatch_get_main_queue() -> *mut c_void;
-        fn dispatch_async_f(
-            queue: *mut c_void,
-            context: *mut c_void,
-            work: unsafe extern "C" fn(*mut c_void),
-        );
-    }
-
     fn finish(result: Result<String, ()>) {
         if let Ok(mut state) = STATE.lock() {
             state.open = false;
@@ -201,8 +191,7 @@ mod imp {
     }
 
     #[allow(deprecated)]
-    unsafe extern "C" fn show_prompt(context: *mut c_void) {
-        let request = unsafe { Box::from_raw(context.cast::<Request>()) };
+    fn show_prompt(request: Request) {
         let Some(mtm) = MainThreadMarker::new() else {
             finish(Err(()));
             return;
@@ -268,19 +257,13 @@ mod imp {
         state.open = true;
         state.result = None;
         drop(state);
-        let request = Box::new(Request {
+        let request = Request {
             title: title.to_owned(),
             initial: initial.to_owned(),
-        });
+        };
         // UIKit must be touched on the main thread. Miniquad runs the game
         // loop on its own thread on iOS, so dispatch the prompt construction.
-        unsafe {
-            dispatch_async_f(
-                dispatch_get_main_queue(),
-                Box::into_raw(request).cast::<c_void>(),
-                show_prompt,
-            );
-        }
+        DispatchQueue::main().exec_async(move || show_prompt(request));
         true
     }
 
