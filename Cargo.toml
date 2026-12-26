@@ -1,0 +1,50 @@
+[package]
+name = "opphilon"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# cargo-apk builds this crate on Android. The local `assets/` directory is NOT
+# bundled: mobile uses the same imported AssetsPack flow as the Public desktop
+# build, so the APK stays small and free of copyrighted material.
+[package.metadata.android]
+package = "cat.xuegao.opphilon"
+label = "OpPhilon"
+min_sdk_version = 26
+target_sdk_version = 34
+api_level = 34
+
+[dependencies]
+macroquad = "0.4.16"
+fontdue = "0.9.5"
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "mp3", "mp4", "vorbis", "flac"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+serde_yaml = "0.9.34"
+zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
+
+# Native file dialogs and the Phira HTTP client are desktop-only for the first
+# mobile port; mobile imports go through drag/drop or a shared pack file and
+# skips the online catalog until a platform downloader is wired up.
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+rfd = { version = "0.15.4", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[features]
+# Public builds ignore a developer `assets/` folder and always use the writable
+# data root + user-imported AssetsPack, even when launched from a source tree.
+public = []
+
+[profile.dev]
+opt-level = 1
+debug = 1
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+strip = true

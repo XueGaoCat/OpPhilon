@@ -1,0 +1,115 @@
+use super::{Kind, Note, State, chart::Pose};
+use crate::ui::point;
+use macroquad::prelude::*;
+use std::collections::HashMap;
+
+pub(super) const PERFECT: f32 = 0.080;
+pub(super) const GOOD: f32 = 0.160;
+pub(super) const BAD: f32 = 0.200;
+const RADIUS: f32 = 1600. * 0.118125;
+
+#[derive(Default)]
+pub(super) struct Inputs {
+    previous: HashMap<u64, (Vec2, f32)>,
+}
+
+#[derive(Default)]
+pub(super) struct Contact {
+    pub id: u64,
+    // Keyboard presses are time-based. Pointer hits are projected onto the
+    // moving line, so the user can press anywhere along the note's approach.
+    pub position: Option<Vec2>,
+    pub pressed: bool,
+    pub flick: bool,
+    pub holding: bool,
+}
+
+impl Contact {
+    pub fn distance(&self, note: &Note, pose: Pose) -> f32 {
+        self.position
+            .map(|p| (p - pose.target(note.x)).dot(pose.axis).abs())
+            .unwrap_or(0.)
+    }
+
+    pub fn reaches(&self, note: &Note, pose: Pose) -> bool {
+        self.distance(note, pose) <= RADIUS
+    }
+
+    pub fn candidate(&self, notes: &[Note], poses: &[Pose], now: f32) -> Option<usize> {
+        let mut best = None;
+        let mut weight = f32::INFINITY;
+        for (i, note) in notes.iter().enumerate() {
+            let early = note.time - now;
+            if !matches!(note.state, State::Waiting) || early < -GOOD {
+                continue;
+            }
+            let can_hit = match note.kind {
+                Kind::Drag => false,
+                Kind::Flick => self.flick && early <= GOOD,
+                Kind::Tap => self.pressed && early <= BAD,
+                Kind::Hold => self.pressed && early <= GOOD,
+            };
+            if !can_hit {
+                continue;
+            }
+            let distance = self.distance(note, poses[note.line]);
+            let w = early.abs() + 0.060 * distance / RADIUS;
+            if distance <= RADIUS && w < weight {
+                weight = w;
+                best = Some(i);
+            }
+        }
+        best
+    }
+}
+
+impl Inputs {
+    pub fn poll(&mut self, time: f32) -> Vec<Contact> {
+        let mut contacts = Vec::new();
+        let mut last = std::mem::take(&mut self.previous);
+        let mut pointer = |id, position: Vec2, pressed:bool| {
+            let flick = !pressed && last.remove(&id).is_some_and(|(p, t)| {
+                let dt = (time - t).max(0.004);
+                dt < 0.12 && position.distance(p) > (460. * dt).max(3.)
+            });
+            self.previous.insert(id, (position, time));
+            contacts.push(Contact {
+                id,
+                position: Some(position),
+                pressed,
+                flick,
+                holding: false,
+            });
+        };
+        let touches = touches();
+        if touches.is_empty() {
+            let (x, y) = mouse_position();
+            for (id, button) in [(0, MouseButton::Left), (1, MouseButton::Right)] {
+                let pressed = is_mouse_button_pressed(button);
+                if pressed || is_mouse_button_down(button) {
+                    pointer(id, point(x, y), pressed);
+                }
+            }
+        } else {
+            // Ignore macroquad's synthetic mouse while real contacts exist.
+            for t in touches {
+                if !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    pointer(t.id, point(t.position.x, t.position.y), t.phase == TouchPhase::Started);
+                }
+            }
+        }
+        use KeyCode::*;
+        for key in [A, S, D, F, J, K, L] {
+            let pressed = is_key_pressed(key);
+            if pressed || is_key_down(key) {
+                contacts.push(Contact {
+                    pressed,
+                    flick: pressed,
+                    ..Default::default()
+                });
+            }
+        }
+        contacts
+    }
+}
+

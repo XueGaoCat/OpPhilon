@@ -1,0 +1,14 @@
+/target/
+/素材/
+/assets/
+/save/
+/preview/
+/dist/
+*.log
+__pycache__/
+*.exe
+*.ipa
+*.apk
+*.zip
+/.workbuddy/
+/references/trigrid/resources/

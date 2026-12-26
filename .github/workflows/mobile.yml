@@ -1,0 +1,38 @@
+name: mobile
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Build APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+          ./tools/build_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpPhilon-android
+          path: target/release/apk/*.apk
+
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Build IPA
+        run: ./tools/build_ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpPhilon-ios
+          path: target/ios/*.ipa

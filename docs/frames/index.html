@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file:">
+<title>录屏逐帧分析 · OpPhilon</title>
+<link href="viewer.css" rel="stylesheet">
+<script defer src="frames.js"></script>
+<script defer src="viewer.js"></script>
+</head>
+<body>
+<header>
+  <div class="identity"><svg width="35" height="31" viewBox="0 0 35 31" aria-hidden="true"><path d="M0 30L17 1l5 8L10 30Z" fill="#76e1d0"/><path d="M12 30l11-19 11 19h-9l-3-6-3 6z" fill="#e6f0f3"/></svg> OpPhilon <span>逐帧分析</span></div>
+  <div class="aside"><span id="summary"></span><button id="help">使用说明 <kbd>?</kbd></button></div>
+</header>
+<main>
+  <nav id="clips" aria-label="选择录屏"></nav>
+  <div class="work">
+    <section class="panel player">
+      <div class="panel-head"><a id="source" target="_blank" rel="noreferrer" title="打开本地原片"></a><span id="mediaInfo"></span><button id="guides" aria-pressed="false">测量线</button></div>
+      <div id="picture">
+        <img id="still" alt="当前录屏帧">
+        <video muted playsinline id="fallback" preload="metadata" hidden></video>
+        <svg id="overlay" viewBox="0 0 1280 958" hidden aria-hidden="true"></svg>
+        <span id="fallbackNote" hidden>原片定位</span>
+        <p hidden id="missing">未找到本地画面，仍可查看测量数据。</p>
+      </div>
+      <div class="bar">
+        <div class="status"><strong id="clock"></strong><span id="duration"></span><span class="grow"></span><label>F <input id="frame" type="number" min="0" step="1" aria-label="跳转至帧号"></label><span id="last"></span></div>
+        <div class="track"><div id="ticks"></div><input id="scrub" type="range" min="0" step="1" aria-label="按显示时间定位"></div>
+        <div class="controls">
+          <button id="prev" title="上一帧（←）" aria-label="上一帧"><svg viewBox="0 0 24 24"><path d="M5 4v16M18 5 8 12l10 7z"/></svg></button>
+          <button id="play" title="播放或暂停（空格）"><svg viewBox="0 0 24 24" id="transport"></svg><span id="playText">播放</span></button>
+          <button id="next" title="下一帧（→）" aria-label="下一帧"><svg viewBox="0 0 24 24"><path d="M19 4v16M6 5l10 7-10 7z"/></svg></button>
+          <span class="grow"></span>
+          <button id="loop" aria-pressed="false" title="片段循环">循环</button>
+          <select id="speed" aria-label="播放速度"><option value=".1">0.1 ×</option><option value=".25">0.25 ×</option><option value=".5" selected>0.5 ×</option><option value="1">1 ×</option><option value="2">2 ×</option></select>
+        </div>
+      </div>
+    </section>
+    <div class="analysis">
+      <section class="panel chart">
+        <div class="panel-head"><h2>测量曲线</h2><select id="metric" aria-label="测量指标"></select></div>
+        <div class="reading"><strong id="value"></strong><span id="unit"></span><span id="extra"></span></div>
+        <div id="graph" title="点击曲线定位，可按住拖动"><svg id="plot" preserveAspectRatio="none" viewBox="0 0 620 132" aria-label="测量值随时间的变化"></svg><div id="hover" hidden></div></div>
+        <div class="stats"><div>显示时间戳 <b id="pts"></b></div><div>当前帧时长 <b id="hold"></b></div><div>变化像素占比 <b id="change"></b></div></div>
+      </section>
+      <section class="panel events">
+        <div class="panel-head"><h2>关键节点</h2><a id="csv" download>导出 CSV <span>↓</span></a></div>
+        <div class="note"><strong id="cueTitle"></strong><p id="cueText"></p></div>
+        <div id="cues"></div>
+      </section>
+    </div>
+  </div>
+  <footer><span id="legend"></span><span><kbd>←</kbd> <kbd>→</kbd> 逐帧　<kbd>空格</kbd> 播放　<kbd>[</kbd> <kbd>]</kbd> 节点</span></footer>
+</main>
+<dialog id="manual">
+  <div class="panel-head"><h2>使用说明</h2><button id="closeHelp">关闭</button></div>
+  <p>用上方标签切换片段。拖动时间轴、点击曲线或在 F 后输入帧号即可定位。地址栏中的片段与帧号可直接收藏。开启测量线，可以在画面上叠加当前检测到的边缘或中心线。</p>
+  <p><kbd>空格</kbd> 播放或暂停　<kbd>←</kbd> <kbd>→</kbd> 前后逐帧<br><kbd>Shift</kbd> 加方向键跳十帧　<kbd>[</kbd> <kbd>]</kbd> 切节点<br><kbd>Home</kbd> <kbd>End</kbd> 首末帧　<kbd>G</kbd> 切换测量线</p>
+  <h3>测量方法</h3>
+  <p>各片段帧号从 0 开始。每秒 600 个时间刻度，按原始显示时间戳（PTS）定位，橙色区间表示单帧时长达到 30 毫秒。每段末尾各有 1 个超出播放区间的编码帧，已从播放和曲线剔除。CSV 仍包含这些帧，列 display 为 0。</p>
+  <p>变化像素指亮度分量 Y 与前一帧相差至少 8 级的像素。亮度为画面采样值，范围 0 至 255。坐标从原图左上角起算，位置、对比度和颜色均为估计值。空白段表示当前指标无法测量。低对比度下，白条边缘会受背景干扰。</p>
+  <p>只读取本地文件。优先使用已解码 PNG，若文件缺失则按帧时间中点定位本地静音 MP4。原片定位精度受浏览器解码器影响。回放可能跳过来不及显示的帧，可暂停后逐帧核对。</p>
+</dialog>
+</body>
+</html>
