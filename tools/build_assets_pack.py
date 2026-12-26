@@ -185,7 +185,7 @@ def write_split(args, entries):
     parts = split(entries, args.version, args.game)
     result = []
     for chapter, label, files in parts:
-        name = f"OpPhilon-AssetsPack-{chapter or 'Base'}-{args.version}.zip"
+        name = f"{chapter or 'Base'}-{args.version}.zip"
         result.append(write_pack(args, files, directory / name, label, chapter))
     print(f"已生成必备底包和 {len(parts)-1} 个章节包。")
     return result

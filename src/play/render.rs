@@ -277,7 +277,7 @@ impl Note {
             let alpha = if matches!(self.state, State::Missed) { 0.38 } else { 1. };
             let tint = self.tint.with_alpha(alpha*opacity);
             let width = if highlight { 1060. } else { 989. } * unit*width_scale;
-            sprite(&skin.body[hl], (head + tail) * 0.5, vec2(width, length), angle, tint);
+            sprite(&skin.body[hl], (head + tail) * 0.5, vec2(width, length * axis.length()), angle, tint);
             sprite(&skin.tail, tail, vec2(989.*width_scale, 50.) * unit, angle, tint);
             if !matches!(self.state, State::Holding {..}) {
                 let size = vec2(width, if highlight { 97. } else { 50. } * unit);
@@ -324,6 +324,12 @@ impl Effect {
 }
 
 fn draw_custom_hold(pack:&crate::skin::Skin,hl:usize,head:Vec2,axis:Vec2,len:f32,width:f32,angle:f32,tint:Color,show_head:bool){
+    // The pose axis is stretched on tall windows. Sprites are laid out in
+    // screen units, so normalize the direction and scale the body length to
+    // match the actual head-to-tail distance.
+    let axis_len=axis.length().max(1e-6);
+    let dir=axis/axis_len;
+    let len=len*axis_len;
     let [tail,body,cap]=&pack.holds[hl];
     let height=|tex:&Texture2D|width.abs()*tex.height()/tex.width();
     if let Some(tex)=body && len>0. {
@@ -334,7 +340,7 @@ fn draw_custom_hold(pack:&crate::skin::Skin,hl:usize,head:Vec2,axis:Vec2,len:f32
         for i in 0..count.min(128){
             let start=i as f32*tile;
             let visible=(len-start).min(tile);
-            let center=head+axis*(start+visible*0.5);
+            let center=head+dir*(start+visible*0.5);
             let origin=center-vec2(width,visible)*0.5;
             draw_texture_ex(tex,origin.x,origin.y,tint,DrawTextureParams{
                 dest_size:Some(vec2(width,visible)),rotation:angle,
@@ -343,6 +349,6 @@ fn draw_custom_hold(pack:&crate::skin::Skin,hl:usize,head:Vec2,axis:Vec2,len:f32
         }
     }
     let shift=if pack.info.hold_compact{0.}else{0.5};
-    if let Some(tex)=tail {let h=height(tex);sprite(tex,head+axis*(len+shift*h),vec2(width,h),angle,tint);}
-    if let Some(tex)=cap && (show_head||pack.info.hold_keep_head){let h=height(tex);sprite(tex,head-axis*(shift*h),vec2(width,h),angle,tint);}
+    if let Some(tex)=tail {let h=height(tex);sprite(tex,head+dir*(len+shift*h),vec2(width,h),angle,tint);}
+    if let Some(tex)=cap && (show_head||pack.info.hold_keep_head){let h=height(tex);sprite(tex,head-dir*(shift*h),vec2(width,h),angle,tint);}
 }

@@ -18,8 +18,12 @@ use {
     },
     std::{
         cell::RefCell,
+        collections::HashMap,
         os::raw::c_void,
-        sync::{mpsc, Arc, Mutex},
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            mpsc, Arc, Mutex, OnceLock,
+        },
         thread::{self},
     },
 };
@@ -136,6 +140,30 @@ fn send_message(message: Message) {
     })
 }
 
+static NEXT_TOUCH_ID: AtomicU64 = AtomicU64::new(1);
+static TOUCH_IDS: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+
+fn touch_ids() -> &'static Mutex<HashMap<u64, u64>> {
+    TOUCH_IDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// UIKit can recycle a `UITouch` object's address immediately after a finger
+/// lifts. Exposing that raw pointer as the touch ID lets a new Tap/Hold press
+/// collide with the previous (still-cached) ID. Allocate a monotonic ID for the
+/// lifetime of each touch instead.
+fn stable_touch_id(pointer: u64, phase: TouchPhase) -> Option<u64> {
+    let mut ids = touch_ids().lock().unwrap();
+    match phase {
+        TouchPhase::Started => {
+            let id = NEXT_TOUCH_ID.fetch_add(1, Ordering::Relaxed);
+            ids.insert(pointer, id);
+            Some(id)
+        }
+        TouchPhase::Moved => ids.get(&pointer).copied(),
+        TouchPhase::Ended | TouchPhase::Cancelled => ids.remove(&pointer),
+    }
+}
+
 pub fn define_glk_or_mtk_view(superclass: &Class) -> *const Class {
     let mut decl = ClassDecl::new("QuadView", superclass).unwrap();
 
@@ -147,8 +175,9 @@ pub fn define_glk_or_mtk_view(superclass: &Class) -> *const Class {
                 if ios_touch.is_null() {
                     break;
                 }
-                // Use the UITouch pointer as a stable ID instead of loop index
-                let touch_id = ios_touch as u64;
+                let Some(touch_id) = stable_touch_id(ios_touch as u64, phase) else {
+                    continue;
+                };
                 let mut ios_pos: NSPoint = msg_send![ios_touch, locationInView: this];
 
                 if native_display().lock().unwrap().high_dpi {
@@ -396,6 +425,42 @@ struct View {
     _gles2: bool,
 }
 
+// A fullscreen game should not lose a held note to the Home/Control Center
+// edge gestures. These overrides ask UIKit to keep the status bar and Home
+// indicator hidden and to defer system edge gestures to the game first.
+unsafe fn create_view_controller() -> ObjcId {
+    let mut decl = ClassDecl::new("OpPhilonViewController", class!(UIViewController)).unwrap();
+
+    extern "C" fn prefers_home_indicator(_: &Object, _: Sel) -> BOOL {
+        YES
+    }
+    extern "C" fn prefers_status_bar(_: &Object, _: Sel) -> BOOL {
+        YES
+    }
+    extern "C" fn preferred_edges(_: &Object, _: Sel) -> usize {
+        // UIRectEdge::all
+        0xF
+    }
+
+    unsafe {
+        decl.add_method(
+            sel!(prefersHomeIndicatorAutoHidden),
+            prefers_home_indicator as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+        decl.add_method(
+            sel!(prefersStatusBarHidden),
+            prefers_status_bar as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+        decl.add_method(
+            sel!(preferredScreenEdgesDeferringSystemGestures),
+            preferred_edges as extern "C" fn(&Object, Sel) -> usize,
+        );
+    }
+    let cls = decl.register();
+    let view_ctrl_obj: ObjcId = msg_send![cls, alloc];
+    msg_send![view_ctrl_obj, init]
+}
+
 unsafe fn create_opengl_view(screen_rect: NSRect, _sample_count: i32, high_dpi: bool) -> View {
     let glk_view_obj: ObjcId = msg_send![define_glk_or_mtk_view(class!(GLKView)), alloc];
     let glk_view_obj: ObjcId = msg_send![glk_view_obj, initWithFrame: screen_rect];
@@ -438,8 +503,7 @@ unsafe fn create_opengl_view(screen_rect: NSRect, _sample_count: i32, high_dpi: 
         msg_send_![glk_view_obj, setContentScaleFactor: 1.0];
     }
 
-    let view_ctrl_obj: ObjcId = msg_send![class!(UIViewController), alloc];
-    let view_ctrl_obj: ObjcId = msg_send![view_ctrl_obj, init];
+    let view_ctrl_obj = create_view_controller();
 
     msg_send_![view_ctrl_obj, setView: glk_view_obj];
 
@@ -458,8 +522,7 @@ unsafe fn create_metal_view(screen_rect: NSRect, _sample_count: i32, _high_dpi: 
     let mtk_view_dlg_obj: ObjcId = msg_send![define_glk_or_mtk_view_dlg(class!(NSObject)), alloc];
     let mtk_view_dlg_obj: ObjcId = msg_send![mtk_view_dlg_obj, init];
 
-    let view_ctrl_obj: ObjcId = msg_send![class!(UIViewController), alloc];
-    let view_ctrl_obj: ObjcId = msg_send![view_ctrl_obj, init];
+    let view_ctrl_obj = create_view_controller();
 
     msg_send_![view_ctrl_obj, setView: mtk_view_obj];
 
@@ -470,6 +533,7 @@ unsafe fn create_metal_view(screen_rect: NSRect, _sample_count: i32, _high_dpi: 
     let device = MTLCreateSystemDefaultDevice();
     msg_send_![mtk_view_obj, setDevice: device];
     msg_send_![mtk_view_obj, setUserInteractionEnabled: YES];
+    msg_send_![mtk_view_obj, setMultipleTouchEnabled: YES];
 
     View {
         view: mtk_view_obj,

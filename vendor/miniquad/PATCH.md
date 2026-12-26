@@ -7,8 +7,15 @@ The only behavioral change is in `src/native/ios.rs`:
 
 - iOS touch callbacks now iterate over the `touches` (changed touches) set
   supplied by UIKit instead of `event.allTouches`.
+- Each new iOS touch gets a monotonic ID instead of a raw `UITouch` pointer.
+  UIKit can recycle a pointer immediately, which made a quick Tap/Hold press
+  collide with the previous touch's cached ID and get ignored.
 - Touches cancelled by the system now use UIKit's real
   `touchesCancelled:withEvent:` selector.
+- The iOS view controller hides the status bar/Home indicator and defers
+  system edge gestures, so a held gameplay touch is not cancelled by the
+  Home/Control Center gesture.
+- The Metal view enables multiple touch as well; the OpenGL view already did.
 
 Upstream reported every active touch with the current callback's phase, so a
 finger lifting could send `Ended` for other held fingers and touching another

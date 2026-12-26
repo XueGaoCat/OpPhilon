@@ -105,10 +105,12 @@ impl Inputs {
                     }
                     continue;
                 }
-                let was_active = self.active.contains(&t.id);
+                // Miniquad gives each iOS press a fresh monotonic ID and
+                // sends only changed touches. Every Started is therefore a
+                // real new press; never suppress it based on cached IDs.
                 active.insert(t.id);
                 pointer(t.id, point(t.position.x, t.position.y),
-                    t.phase == TouchPhase::Started && !was_active);
+                    t.phase == TouchPhase::Started);
             }
             self.active = active;
         }
