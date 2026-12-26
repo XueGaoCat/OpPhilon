@@ -1,7 +1,7 @@
 //! Phira catalog. Networking, decompression and thumbnail creation run off
 //! the render thread. The selector and stage continue to use ordinary Songs.
 use super::*;
-use opphilon::phira::{Client,Depot,Entry,FILTERS,PAGE_SIZE,Page,Progress,Query};
+use crate::phira::{Client,Depot,Entry,FILTERS,PAGE_SIZE,Page,Progress,Query};
 use std::collections::VecDeque;
 use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,TryRecvError}};
 const TAB:Plate=Plate::top(215.,17.,519.,76.);

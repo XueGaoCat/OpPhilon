@@ -13,7 +13,7 @@ OpPhilon 基于 macroquad，桌面端已验证。移动端已做到**交叉编�
 | 剧情视频 | ⚠️ 移动端无 Media Foundation，`Video::open` 立即报告完成，章节过场自动跳过不卡死 |
 | 在线谱面下载 | ❌ 第一版禁用（`reqwest` 为桌面专属），需导入本地 Phira 包 |
 | 文件对话框 | ⚠️ 移动端无原生文件选择，用拖放/共享；`pick_pack()` 返回 `None` |
-| Android APK | 需 NDK + cargo-apk，见 CI/脚本 |
+| Android APK | 需 SDK + NDK + JDK，见 CI/脚本 |
 | iOS IPA | 需 macOS + Xcode + 签名，见 CI/脚本 |
 
 ## 已做的平台隔离
@@ -26,15 +26,16 @@ OpPhilon 基于 macroquad，桌面端已验证。移动端已做到**交叉编�
 
 ## Android 构建
 
-要求：Linux/macOS、Android SDK + NDK、`cargo-apk`。
+要求：Linux/macOS、Android SDK Platform 34、Build Tools 35.0.0、NDK、JDK 和 Python 3。不再使用 `cargo-apk`：脚本先构建 Rust `cdylib`，再用 Cargo 锁定版本的 Miniquad Java Activity 打包，并用本地调试密钥签名。
 
 ```bash
+export ANDROID_HOME=/path/to/sdk
 export ANDROID_NDK_HOME=/path/to/ndk
-./tools/build_android.sh
-# 产物：target/release/apk/*.apk（debug 签名，可直接安装）
+bash tools/build_android.sh
+# 产物：target/release/apk/OpPhilon.apk（调试签名；重要存档应先备份）
 ```
 
-应用 ID 为 `cat.xuegao.opphilon`，最低 Android 8（API 26）。release 签名需自行提供 keystore。
+应用 ID 为 `cat.xuegao.opphilon`，最低 Android 8（API 26），默认编译 arm64。不同签名的 APK 不能直接覆盖安装；CI 的临时签名不适用于连续发布。
 
 ## iOS 构建（仅 macOS）
 
@@ -52,7 +53,7 @@ export ANDROID_NDK_HOME=/path/to/ndk
 `.github/workflows/mobile.yml` 在每次 push 到 `main` 时：
 
 - `ubuntu-latest` 编译 Android APK
-- `macos-14` 编译 iOS IPA
+- `macos-latest` 编译 iOS IPA
 - 产物上传到 GitHub Actions Artifacts
 
 推送到 GitHub 后即可在 Actions 页面下载 APK / IPA。

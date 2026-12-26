@@ -408,8 +408,8 @@ impl App{
         pack.fill(if pack.hover(){a(WHITE,0.18)}else{a(BLACK,0.44)});
         pack.caption("资源包",21.,WHITE);
         if pack.clicked(){
-            if let Some(file)=opphilon::assets_pack::pick_pack(){
-                match opphilon::assets_pack::stage_pack(&file){
+            if let Some(file)=crate::assets_pack::pick_pack(){
+                match crate::assets_pack::stage_pack(&file){
                     Ok(())=>{self.sound("Tap1");self.notice("已选择 AssetsPack，下次启动时自动导入");}
                     Err(e)=>self.notice(format!("无法选择资源包  {e}")),
                 }

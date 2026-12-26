@@ -178,13 +178,13 @@ impl App{
             }
             self.tap(1510.,780.).await;
             let id=self.cfg.skin.clone().expect("imported skin applied");
-            assert!(opphilon::skin::with_active(|s|s.is_some_and(|s|s.info.name=="Aurora Test")));
+            assert!(crate::skin::with_active(|s|s.is_some_and(|s|s.info.name=="Aurora Test")));
             clear_background(BLACK);begin_pointer(motion::idle_position(),false,false,false);
             self.draw();screenshot("skins-manager");next_frame().await;
             self.tap(731.,54.).await;
             self.tap(925.,543.).await;
             assert!(self.cfg.skin.is_none());
-            assert!(!opphilon::skin::installed().iter().any(|(key,_)|key==&id));
+            assert!(!crate::skin::installed().iter().any(|(key,_)|key==&id));
         }
         self.inspect(1.1).await;
         self.tap(58.,55.).await;self.expect(Settings);
@@ -404,7 +404,7 @@ impl App{
             if self.db.songs.len()>total{break;}
         }
         assert_eq!(self.db.songs.len(),total+1,"{:?}",self.toast);
-        let reloaded=opphilon::phira::Depot::at(&root).songs();
+        let reloaded=crate::phira::Depot::at(&root).songs();
         assert_eq!(reloaded.len(),1);
         assert_eq!(reloaded[0].charts[0].notes,177);
         self.tap(1234.,749.).await;

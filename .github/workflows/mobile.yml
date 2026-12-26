@@ -16,25 +16,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      # Use the SDK/NDK already bundled on the runner. The setup-android action
-      # no longer works on current cmdline-tools (it asks for a removed "tools"
-      # package), so resolve the newest installed NDK directly and make sure the
-      # platform matching target_sdk_version (android-34) is present.
-      - name: Locate NDK and platform
+      - name: Locate Android SDK and NDK
+        shell: bash
         run: |
           SDK="$ANDROID_SDK_ROOT"
-          SDKMGR=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)
-          if [ -n "${SDKMGR:-}" ] && [ ! -d "$SDK/platforms/android-34" ]; then
-            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-            "$SDKMGR" "platforms;android-34" >/dev/null
-          fi
-          NDK=$(ls -d "$SDK/ndk/"*/ 2>/dev/null | sort -V | tail -1 | sed 's:/*$::')
-          echo "Selected NDK: ${NDK:-<none>}"
-          if [ -z "$NDK" ]; then
-            echo "No NDK found; installing a known version" >&2
-            yes | "$SDKMGR" --licenses >/dev/null
-            "$SDKMGR" "ndk;27.2.12479018" >/dev/null
+          shopt -s nullglob
+          managers=("$SDK"/cmdline-tools/*/bin/sdkmanager)
+          NDK=$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)
+          packages=()
+          [[ -f "$SDK/platforms/android-34/android.jar" ]] || packages+=("platforms;android-34")
+          [[ -x "$SDK/build-tools/35.0.0/apksigner" ]] || packages+=("build-tools;35.0.0")
+          if [[ -z "$NDK" ]]; then
+            packages+=("ndk;27.2.12479018")
             NDK="$SDK/ndk/27.2.12479018"
+          fi
+          if (( ${#packages[@]} )); then
+            if (( ${#managers[@]} == 0 )); then
+              echo 'Android sdkmanager is missing' >&2
+              exit 1
+            fi
+            SDKMGR=${managers[${#managers[@]}-1]}
+            (set +o pipefail; yes | "$SDKMGR" --licenses >/dev/null)
+            "$SDKMGR" "${packages[@]}"
           fi
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
       - name: Build APK
@@ -42,7 +45,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: OpPhilon-android
-          path: target/release/apk/*.apk
+          path: target/release/apk/OpPhilon.apk
+          if-no-files-found: error
 
   ios:
     runs-on: macos-latest

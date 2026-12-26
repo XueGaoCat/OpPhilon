@@ -4,9 +4,8 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# cargo-apk builds this crate on Android. The local `assets/` directory is NOT
-# bundled: mobile uses the same imported AssetsPack flow as the Public desktop
-# build, so the APK stays small and free of copyrighted material.
+# Android packaging metadata, read by tools/android_package.py. The local
+# assets/ directory is not bundled: the game uses the Public AssetsPack flow.
 [package.metadata.android]
 package = "cat.xuegao.opphilon"
 

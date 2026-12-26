@@ -1,6 +1,7 @@
 //! Song lists, navigation and audition state. Geometry lives in selector.rs.
 use super::*;
 use motion::{Axis,Deck,Scroll,LIST_STEP};
+#[path = "library/selector.rs"]
 mod selector;
 pub use selector::{rank,draw_selection,draw_art,cover_panel};
 

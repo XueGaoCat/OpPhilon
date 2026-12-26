@@ -1,6 +1,6 @@
 use super::*;
 use motion::{Scroll,LIST_STEP};
-use opphilon::skin::{self,Info,Skin};
+use crate::skin::{self,Info,Skin};
 use std::{path::PathBuf,sync::mpsc};
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

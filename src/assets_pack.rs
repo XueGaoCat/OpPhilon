@@ -71,7 +71,8 @@ fn android_files_dir() -> Option<PathBuf> {
         let external = env
             .call_method(&activity, jni_str!("getExternalFilesDir"), jni_sig!("(Ljava/lang/String;)Ljava/io/File;"), &[jni::objects::JValue::Object(&null)])
             .ok()
-            .and_then(|v| v.l().ok());
+            .and_then(|v| v.l().ok())
+            .filter(|file| !file.is_null());
         let file = match external {
             Some(file) => file,
             None => env
