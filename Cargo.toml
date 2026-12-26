@@ -9,10 +9,15 @@ publish = false
 # build, so the APK stays small and free of copyrighted material.
 [package.metadata.android]
 package = "cat.xuegao.opphilon"
-label = "OpPhilon"
+
+# cargo-apk reads sdk versions from this nested table (target_sdk_version here
+# must match a platform installed on the build machine, e.g. android-34).
+[package.metadata.android.sdk]
 min_sdk_version = 26
 target_sdk_version = 34
-api_level = 34
+
+[package.metadata.android.application]
+label = "OpPhilon"
 
 [dependencies]
 macroquad = "0.4.16"

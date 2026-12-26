@@ -18,16 +18,23 @@ jobs:
           targets: aarch64-linux-android
       # Use the SDK/NDK already bundled on the runner. The setup-android action
       # no longer works on current cmdline-tools (it asks for a removed "tools"
-      # package), so resolve the newest installed NDK directly.
-      - name: Locate NDK
+      # package), so resolve the newest installed NDK directly and make sure the
+      # platform matching target_sdk_version (android-34) is present.
+      - name: Locate NDK and platform
         run: |
-          NDK=$(ls -d "$ANDROID_SDK_ROOT/ndk/"*/ 2>/dev/null | sort -V | tail -1 | sed 's:/*$::')
+          SDK="$ANDROID_SDK_ROOT"
+          SDKMGR=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)
+          if [ -n "${SDKMGR:-}" ] && [ ! -d "$SDK/platforms/android-34" ]; then
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            "$SDKMGR" "platforms;android-34" >/dev/null
+          fi
+          NDK=$(ls -d "$SDK/ndk/"*/ 2>/dev/null | sort -V | tail -1 | sed 's:/*$::')
           echo "Selected NDK: ${NDK:-<none>}"
           if [ -z "$NDK" ]; then
             echo "No NDK found; installing a known version" >&2
-            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
-            "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
-            NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+            yes | "$SDKMGR" --licenses >/dev/null
+            "$SDKMGR" "ndk;27.2.12479018" >/dev/null
+            NDK="$SDK/ndk/27.2.12479018"
           fi
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
       - name: Build APK
