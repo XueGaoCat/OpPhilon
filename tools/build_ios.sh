@@ -12,7 +12,7 @@ rustup target add "$ARCH" >/dev/null
 
 # cargo-mobile2 generates and drives the Xcode project for macroquad apps.
 if ! command -v cargo-mobile >/dev/null 2>&1; then
-    cargo install --git https://github.com/tauri-apps/cargo-mobile2
+    cargo install cargo-mobile2 --locked
 fi
 
 # Generate the ios/ project once, then build the static lib + bundle.

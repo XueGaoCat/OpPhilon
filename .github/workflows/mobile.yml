@@ -8,23 +8,37 @@ on:
 jobs:
   android:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: android-actions/setup-android@v3
-      - name: Build APK
+      # Use the SDK/NDK already bundled on the runner. The setup-android action
+      # no longer works on current cmdline-tools (it asks for a removed "tools"
+      # package), so resolve the newest installed NDK directly.
+      - name: Locate NDK
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
-          ./tools/build_android.sh
+          NDK=$(ls -d "$ANDROID_SDK_ROOT/ndk/"*/ 2>/dev/null | sort -V | tail -1 | sed 's:/*$::')
+          echo "Selected NDK: ${NDK:-<none>}"
+          if [ -z "$NDK" ]; then
+            echo "No NDK found; installing a known version" >&2
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+            "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+      - name: Build APK
+        run: ./tools/build_android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: OpPhilon-android
           path: target/release/apk/*.apk
 
   ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
