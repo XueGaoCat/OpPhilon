@@ -197,12 +197,14 @@ impl App{
         }
     }
     fn selection_input(&mut self){
+        let before_song=self.lib.song;
         self.lib.update_drag(&self.db,get_frame_time());
         let delta=if key(KeyCode::PageUp){-8}else if key(KeyCode::PageDown){8}
           else if key(KeyCode::Up)||mouse_wheel().1>0.{-1}else if key(KeyCode::Down)||mouse_wheel().1<0.{1}else{0};
         if key(KeyCode::Home){self.lib.select(&self.db,0);}
         else if key(KeyCode::End){self.lib.select(&self.db,self.lib.list.len()-1);}
         else {self.lib.advance(&self.db,delta);}
+        if self.lib.song!=before_song {self.sound("Tap5");}
         let s=&self.db.songs[self.lib.song];
         let shift=key(KeyCode::Right) as i32-key(KeyCode::Left) as i32;
         let mut diff=(self.lib.diff as i32+shift).rem_euclid(s.charts.len() as i32) as usize;
