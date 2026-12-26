@@ -410,6 +410,18 @@ mod tests {
         "notesBelow":[{"type":2,"time":96,"positionX":2,"speed":1},{"type":4,"time":128,"positionX":0,"speed":1}]}]}"#;
 
     #[test]
+    fn simultaneous_tap_and_drag_both_judge_from_one_press(){
+        const TAP_DRAG:&[u8]=br#"{"formatVersion":3,"offset":0,"judgeLineList":[{"bpm":60,
+            "notesAbove":[{"type":1,"time":32,"positionX":0,"speed":1},{"type":2,"time":32,"positionX":0,"speed":1}]}]}"#;
+        let mut p=Play::new(TAP_DRAG).unwrap();
+        let time=p.notes[0].time;
+        let mut finger=Contact{pressed:true,position:Some(vec2(800.,0.)),..Default::default()};
+        p.advance(time,false,std::slice::from_mut(&mut finger));
+        assert_eq!(p.stats.perfect,2);
+        assert_eq!(p.stats.max_combo,2);
+    }
+
+    #[test]
     fn grades_and_input(){
         let mut p=Play::new(FIXTURE).unwrap();
         let mut finger=Contact{pressed:true,position:Some(vec2(980.,0.)),..Default::default()};

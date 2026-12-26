@@ -14,6 +14,18 @@ fn lane_distance(position: Vec2, target: Vec2, axis: Vec2) -> f32 {
     (position - target).dot(axis.normalize_or_zero()).abs()
 }
 
+/// Macroquad keeps only the latest phase per touch. A tap that begins and
+/// moves before the game frame arrives as `Moved`, not `Started`, so the
+/// first observed Moved of a new touch has to count as a press. Drag/Flick
+/// did not depend on this press flag, which made only Tap/Hold look dropped.
+fn first_contact_presses(phase: TouchPhase, was_active: bool) -> bool {
+    match phase {
+        TouchPhase::Started => true,
+        TouchPhase::Moved => !was_active,
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Inputs {
     previous: HashMap<u64, (Vec2, f32)>,
@@ -111,12 +123,14 @@ impl Inputs {
                     }
                     continue;
                 }
-                // Miniquad gives each iOS press a fresh monotonic ID and
-                // sends only changed touches. Every Started is therefore a
-                // real new press; never suppress it based on cached IDs.
+                // A new touch can start and move before the next game frame.
+                // Macroquad stores only the latest phase per touch, so the
+                // original Started may already have been overwritten by Moved.
+                // The first observed phase must still count as a press.
+                let was_active = self.active.contains(&t.id);
                 active.insert(t.id);
                 pointer(t.id, point(t.position.x, t.position.y),
-                    t.phase == TouchPhase::Started);
+                    first_contact_presses(t.phase, was_active));
             }
             self.active = active;
         }
@@ -147,6 +161,15 @@ mod tests {
         let rotated = vec2(1., 4. / 3.);
         let point = target + rotated.normalize() * 10.;
         assert!((lane_distance(point, target, rotated) - 10.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn first_observed_move_still_counts_as_press() {
+        assert!(first_contact_presses(TouchPhase::Started, false));
+        assert!(first_contact_presses(TouchPhase::Moved, false));
+        assert!(!first_contact_presses(TouchPhase::Moved, true));
+        assert!(!first_contact_presses(TouchPhase::Stationary, false));
+        assert!(!first_contact_presses(TouchPhase::Ended, false));
     }
 }
 
