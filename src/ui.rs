@@ -100,6 +100,13 @@ fn fill_bounds_for(sw:f32,sh:f32)->Rect{
     }
 }
 fn fill_bounds()->Rect{fill_bounds_for(screen_width(),screen_height())}
+/// Chart coordinates use a 1600×900 design space. Wide screens keep that
+/// 16:9 playfield centered, but screens taller than 16:9 (iPad 4:3, square,
+/// portrait) use their full height so normalized chart positions—especially
+/// judge-line offsets—keep the same screen ratio. Chart content outside the
+/// old 16:9 area is still drawn; only its vertical mapping is adjusted here.
+fn chart_scale_for(b:Rect)->Vec2{vec2(1.,(b.h/H).max(1.))}
+pub fn chart_scale()->Vec2{chart_scale_for(bounds())}
 #[cfg(test)]
 thread_local!{
     /// Headless unit tests have no window; they keep the historical
@@ -426,5 +433,14 @@ mod tests{
             assert!(b.x<=0.0001&&b.right()>=W-0.0001&&b.y<=0.0001&&b.bottom()>=H-0.0001,"{sw}x{sh}: {:?}",b);
             assert!((b.center()-vec2(800.,450.)).length()<0.001,"{sw}x{sh}: {:?}",b);
         }
+    }
+    #[test]
+    fn chart_playfield_uses_extra_height_only_on_tall_windows(){
+        let tall=fill_bounds_for(1024.,768.);
+        assert_eq!(chart_scale_for(tall),vec2(1.,4./3.));
+        let wide=fill_bounds_for(2560.,1080.);
+        assert_eq!(chart_scale_for(wide),vec2(1.,1.));
+        let standard=fill_bounds_for(1280.,720.);
+        assert_eq!(chart_scale_for(standard),vec2(1.,1.));
     }
 }

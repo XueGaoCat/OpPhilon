@@ -262,6 +262,18 @@ impl Play {
                 p.axis.y = -p.axis.y;
             }
         }
+        // On screens taller than 16:9 the chart's normalized vertical space
+        // fills the window instead of being squeezed into the 16:9 safe area.
+        let scale=crate::ui::chart_scale();
+        if (scale.x-1.).abs()>1e-6 || (scale.y-1.).abs()>1e-6 {
+            for p in &mut out {
+                p.origin.x=800.+(p.origin.x-800.)*scale.x;
+                p.origin.y=450.+(p.origin.y-450.)*scale.y;
+                p.axis.x*=scale.x;
+                p.axis.y*=scale.y;
+                p.angle=p.axis.y.atan2(p.axis.x);
+            }
+        }
         out
     }
 
