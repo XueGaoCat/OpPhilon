@@ -260,6 +260,7 @@ impl Play {
                 p.origin.x=1600.-p.origin.x;
                 p.angle = -p.angle;
                 p.axis.y = -p.axis.y;
+                p.normal=vec2(p.axis.y,-p.axis.x);
             }
         }
         // On screens taller than 16:9 the chart's normalized vertical space
@@ -267,10 +268,12 @@ impl Play {
         let scale=crate::ui::chart_scale();
         if (scale.x-1.).abs()>1e-6 || (scale.y-1.).abs()>1e-6 {
             for p in &mut out {
+                let normal=p.normal;
                 p.origin.x=800.+(p.origin.x-800.)*scale.x;
                 p.origin.y=450.+(p.origin.y-450.)*scale.y;
                 p.axis.x*=scale.x;
                 p.axis.y*=scale.y;
+                p.normal=vec2(normal.x*scale.x,normal.y*scale.y);
                 p.angle=p.axis.y.atan2(p.axis.x);
             }
         }
@@ -408,6 +411,15 @@ mod tests {
     const FIXTURE:&[u8]=br#"{"formatVersion":3,"offset":0.05,"judgeLineList":[{"bpm":60,
         "notesAbove":[{"type":1,"time":32,"positionX":2,"speed":1},{"type":3,"time":64,"holdTime":32,"positionX":0,"speed":1}],
         "notesBelow":[{"type":2,"time":96,"positionX":2,"speed":1},{"type":4,"time":128,"positionX":0,"speed":1}]}]}"#;
+
+    #[test]
+    fn tall_chart_scales_scroll_normal_for_ipad_flow(){
+        crate::ui::set_test_canvas(Some(Rect{x:0.,y:-150.,w:1600.,h:1200.}));
+        let p=Play::new(FIXTURE).unwrap();
+        let pose=p.poses(0.)[0];
+        assert!((pose.normal-vec2(0.,-4./3.)).length()<1e-5,"{:?}",pose.normal);
+        crate::ui::set_test_canvas(Some(Rect{x:0.,y:0.,w:1600.,h:900.}));
+    }
 
     #[test]
     fn simultaneous_tap_and_drag_both_judge_from_one_press(){

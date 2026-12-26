@@ -445,6 +445,10 @@ pub(super) struct Line {
 pub(super) struct Pose {
     pub origin: Vec2,
     pub axis: Vec2,
+    /// Scroll direction for notes. This is the original line normal after the
+    /// same aspect-ratio transform as `axis`; deriving it from the stretched
+    /// `axis` with a 90-degree rotation used the wrong length (and direction).
+    pub normal: Vec2,
     pub angle: f32,
     pub alpha: f32,
     pub floor: f64,
@@ -596,9 +600,11 @@ impl Line {
                 visible_until=pec::horizon(clock,seconds,(code-100) as f64/10.);
             }
         }
+        let axis=Vec2::from_angle(angle);
         Pose {
             origin: vec2(800., 450.) + offset,
-            axis: Vec2::from_angle(angle),
+            axis,
+            normal: vec2(axis.y, -axis.x),
             angle,
             alpha: alpha.clamp(0., 1.),
             floor: self.floor_at(seconds),

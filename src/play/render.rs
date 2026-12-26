@@ -210,7 +210,7 @@ impl Note {
         } else {
             delta * self.speed * scroll
         };
-        let axis = vec2(pose.axis.y, -pose.axis.x) * if self.above { 1. } else { -1. };
+        let axis = pose.normal * if self.above { 1. } else { -1. };
         let horizontal = if hold {
             self.x
         } else {
@@ -239,7 +239,7 @@ impl Note {
         if pose.cover && now < self.time && covered {
             return;
         }
-        let axis = vec2(pose.axis.y, -pose.axis.x) * if self.above { 1. } else { -1. };
+        let axis = pose.normal * if self.above { 1. } else { -1. };
         let horizontal=if hold{self.x}else{self.x*x*(1.-incline*(distance+self.y_offset)/360.)};
         let head = pose.target(horizontal) + axis * (distance+self.y_offset);
         let length = if let Some(end)=self.tail_floor{
@@ -277,7 +277,8 @@ impl Note {
             let alpha = if matches!(self.state, State::Missed) { 0.38 } else { 1. };
             let tint = self.tint.with_alpha(alpha*opacity);
             let width = if highlight { 1060. } else { 989. } * unit*width_scale;
-            sprite(&skin.body[hl], (head + tail) * 0.5, vec2(width, length * axis.length()), angle, tint);
+            let body_angle = axis.y.atan2(axis.x) + std::f32::consts::FRAC_PI_2;
+            sprite(&skin.body[hl], (head + tail) * 0.5, vec2(width, length * axis.length()), body_angle, tint);
             sprite(&skin.tail, tail, vec2(989.*width_scale, 50.) * unit, angle, tint);
             if !matches!(self.state, State::Holding {..}) {
                 let size = vec2(width, if highlight { 97. } else { 50. } * unit);
@@ -330,6 +331,7 @@ fn draw_custom_hold(pack:&crate::skin::Skin,hl:usize,head:Vec2,axis:Vec2,len:f32
     let axis_len=axis.length().max(1e-6);
     let dir=axis/axis_len;
     let len=len*axis_len;
+    let body_angle=dir.y.atan2(dir.x)+std::f32::consts::FRAC_PI_2;
     let [tail,body,cap]=&pack.holds[hl];
     let height=|tex:&Texture2D|width.abs()*tex.height()/tex.width();
     if let Some(tex)=body && len>0. {
@@ -343,7 +345,7 @@ fn draw_custom_hold(pack:&crate::skin::Skin,hl:usize,head:Vec2,axis:Vec2,len:f32
             let center=head+dir*(start+visible*0.5);
             let origin=center-vec2(width,visible)*0.5;
             draw_texture_ex(tex,origin.x,origin.y,tint,DrawTextureParams{
-                dest_size:Some(vec2(width,visible)),rotation:angle,
+                dest_size:Some(vec2(width,visible)),rotation:body_angle,
                 source:Some(Rect::new(0.,tex.height()*(1.-visible/tile),tex.width(),tex.height()*visible/tile)),..Default::default()
             });
         }
