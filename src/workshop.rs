@@ -165,6 +165,35 @@ impl Browser{
         });
     }
     fn edit(&mut self){
+        if crate::mobile::available(){
+            if self.focus{
+                if let Some(result)=crate::mobile::poll_text_input(){
+                    self.focus=false;
+                    self.select_all=false;
+                    if let crate::mobile::TextResult::Text(text)=result{
+                        self.search=text.chars().take(160).collect();
+                        self.submit();
+                    }
+                    return;
+                }
+                if !crate::mobile::is_text_input_open()
+                    &&!crate::mobile::begin_text_input("搜索 Phira 谱面",&self.search,160,false){
+                    self.focus=false;
+                    self.error=Some("无法打开系统输入框".into());
+                }
+                return;
+            }
+            if SEARCH.col(0.,SEARCH.w-64.).clicked(){
+                self.focus=true;
+                self.select_all=true;
+                clear_input_queue();
+                if !crate::mobile::begin_text_input("搜索 Phira 谱面",&self.search,160,false){
+                    self.focus=false;
+                    self.error=Some("无法打开系统输入框".into());
+                }
+            }
+            return;
+        }
         let ctrl=is_key_down(KeyCode::LeftControl)||is_key_down(KeyCode::RightControl);
         if SEARCH.col(0.,SEARCH.w-64.).clicked()||ctrl&&key(KeyCode::F)||!self.focus&&key(KeyCode::Slash){
             self.focus=true;

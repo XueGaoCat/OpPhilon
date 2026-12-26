@@ -11,6 +11,7 @@ on:
       - 'public/**'
       - 'tools/build_android.sh'
       - 'tools/android_package.py'
+      - 'tools/android/**'
   workflow_dispatch:
     inputs:
       target:

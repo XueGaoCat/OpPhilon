@@ -185,9 +185,19 @@ impl App {
         let import=interactive&&import_plate.clicked();
         let remove=interactive&&p.id().is_some()&&remove_plate.clicked();
         right("PHIRA  /  LOCAL",canvas_right()-55.,y0+54.,21.,a(WHITE,0.8));
-        fit("拖入 Phira 材质包 ZIP，或点击导入  ·  ↑ / ↓ 切换",688.,bottom()-44.,20.,570.,a(WHITE,0.78));
+        fit(if crate::mobile::available(){"把 SkinPack.zip 放入应用数据目录，或点击导入"}else{"拖入 Phira 材质包 ZIP，或点击导入  ·  ↑ / ↓ 切换"},688.,bottom()-44.,20.,570.,a(WHITE,0.78));
         if !busy&&!p.delete{
-            if import&&let Some(path)=pick_skin_pack(){p.import(path);}
+            if import{
+                if crate::mobile::available(){
+                    match crate::skin::mobile_skin_pack(){
+                        Ok(Some(path))=>p.import(path),
+                        Ok(None)=>p.status="未找到材质包：请将 SkinPack.zip 放入应用数据目录后重试".into(),
+                        Err(e)=>p.status=format!("导入失败：{e}"),
+                    }
+                }else if let Some(path)=pick_skin_pack(){
+                    p.import(path);
+                }
+            }
             if apply&&!active{
                 let next=p.id().map(str::to_owned);
                 match skin::activate(next.as_deref()){

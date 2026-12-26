@@ -180,7 +180,22 @@ impl App{
             _=>self.others(),
         }
     }
+    /// Apply a mobile native prompt result before drawing the settings page.
+    pub(super) fn poll_mobile_settings(&mut self){
+        if !crate::mobile::available()||!matches!(self.settings.sub,3|4){return;}
+        if let Some(result)=crate::mobile::poll_text_input(){
+            let name=self.settings.sub==3;
+            if let crate::mobile::TextResult::Text(text)=result{
+                let text=text.chars().take(if name{16}else{56}).collect::<String>();
+                let value=text.trim();
+                if name&&!value.is_empty(){self.cfg.name=value.to_owned();}
+                else if !name{self.cfg.bio=value.to_owned();}
+            }
+            self.settings.sub=0;
+        }
+    }
     pub fn settings_screen(&mut self){
+        self.poll_mobile_settings();
         let background=&self.db.songs[self.cfg.background];
         let blur=format!("~{}",background.blur);
         let tab=self.settings.tab;
@@ -368,6 +383,14 @@ impl App{
                 self.settings.sub=edit;self.settings.page=if edit==1{self.cfg.avatar/24}else{self.cfg.background/12};
                 self.settings.edit=if edit==3{self.cfg.name.clone()}else{self.cfg.bio.clone()};
                 clear_input_queue();self.sound("Tap1");
+                if crate::mobile::available()&&matches!(edit,3|4){
+                    crate::mobile::begin_text_input(
+                        if edit==3{"修改昵称"}else{"个人简介"},
+                        &self.settings.edit,
+                        if edit==3{16}else{56},
+                        false,
+                    );
+                }
             }
             center("点击完成保存修改，返回可取消本次编辑",729.,795.,23.,WHITE);
         }else{
@@ -504,6 +527,15 @@ impl App{
             if button("完成",642.,547.,316.,68.,true){self.settings.sub=0;}
         }else{
             let name=section==3;
+            if crate::mobile::available(){
+                center(if name{"修改昵称"}else{"个人简介"},800.,317.,42.,WHITE);
+                center("请在系统文本框中编辑并确认",800.,443.,29.,a(WHITE,0.85));
+                if button("取消",409.,543.,341.,72.,false){
+                    crate::mobile::cancel_text_input();
+                    self.settings.sub=0;
+                }
+                return;
+            }
             let max=if name{16}else{56};
             let text=&mut self.settings.edit;
             while let Some(c)=get_char_pressed(){

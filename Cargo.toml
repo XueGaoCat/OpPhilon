@@ -45,6 +45,8 @@ ndk-context = "0.1"
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6.4"
 objc2-foundation = "0.3.2"
+objc2-ui-kit = "0.3.2"
+block2 = "0.6"
 
 [features]
 # Public builds ignore a developer `assets/` folder and always use the writable

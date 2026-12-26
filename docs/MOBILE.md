@@ -34,6 +34,14 @@ adb push dist/OpPhilon-AssetsPack-4.1.0.zip /sdcard/Android/data/cat.xuegao.opph
 
 移动端当前通过应用目录选包。桌面的文件选择器、Phira 在线下载和 Windows 视频解码器未启用，过场视频会跳过。
 
+### 导入 Phira 材质包
+
+材质包也使用同一个应用数据目录：把文件放到上表所示目录（iOS 也可放在 OpPhilon 的 Documents 根目录），推荐命名为 `SkinPack.zip`，也可以使用 `.respack` 或 `.phira` 后缀。回到游戏打开「材质包」页面，点按 **导入** 即可；文件名是 `SkinPack.*` 时优先于版本化的 `OpPhilon-Skin-*`。如果目录中有多个版本包，请把要导入的那个重命名为 `SkinPack.zip`。
+
+### 移动端输入框
+
+昵称、个人简介和 Phira 搜索框在移动端会弹出系统原生输入框（Android 文本弹窗 / iOS UIAlertController）。确认后结果会自动填回游戏，取消则保持原值。这样可以使用系统的中文输入法，不依赖 SurfaceView 上的键盘事件。
+
 ## 本地构建 Android
 
 使用 Linux、macOS 或 Windows Git Bash。安装 Rust stable、JDK 17、Python 3 和上表列出的 SDK 组件。

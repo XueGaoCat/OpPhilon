@@ -8,6 +8,7 @@ pub fn run() {
 }
 pub mod audio;
 pub mod data;
+pub mod mobile;
 pub mod phira;
 pub mod play;
 pub mod skin;

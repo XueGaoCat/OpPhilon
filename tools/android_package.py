@@ -26,8 +26,10 @@ def prepare(metadata, out, compile_sdk):
     mini = next(ids[d] for d in nodes[macroquad]['dependencies'] if ids[d]['name'] == 'miniquad')
     java = Path(mini['manifest_path']).parent / 'java'
     activity = (java / 'MainActivity.java').read_text(encoding='utf-8')
-    native = (java / 'QuadNative.java').read_text(encoding='utf-8')
     activity = activity.replace('TARGET_PACKAGE_NAME', android['package']).replace('LIBRARY_NAME', 'opphilon')
+    native = (java / 'QuadNative.java').read_text(encoding='utf-8')
+    mobile_ui = (Path(__file__).parent / 'android' / 'MobileUi.java').read_text(
+        encoding='utf-8').replace('TARGET_PACKAGE_NAME', android['package'])
     load = 'System.loadLibrary("opphilon");'
     declaration = 'public class QuadNative {'
     install = 'QuadNative.activityOnCreate(this);'
@@ -41,8 +43,24 @@ def prepare(metadata, out, compile_sdk):
     activity = activity.replace(init, 'if (QuadNative.init(getApplicationContext()) != 0) {\n'
                                 '            throw new IllegalStateException("Miniquad JNI initialization failed");\n'
                                 '        }\n        ' + init)
+    on_create = 'super.onCreate(savedInstanceState);'
+    if activity.count(on_create) != 1:
+        raise ValueError('Could not locate the Miniquad Activity onCreate')
+    activity = activity.replace(on_create, on_create + '\n        MobileUi.bind(this);')
+    body_marker = '    //% MAIN_ACTIVITY_BODY'
+    if activity.count(body_marker) != 1:
+        raise ValueError('Could not locate the Miniquad Activity body marker')
+    activity = activity.replace(body_marker, body_marker + '''
+    public void mobileOpenInput(String title, String initial, int maxLength, boolean multiline) {
+        MobileUi.openInput(title, initial, maxLength, multiline);
+    }
+    public int mobileTakeInputState() { return MobileUi.takeInputState(); }
+    public String mobileTakeInputText() { return MobileUi.takeInputText(); }
+    public boolean mobileInputOpen() { return MobileUi.isInputOpen(); }
+    public void mobileCloseInput() { MobileUi.closeInput(); }''')
     (out / 'MainActivity.java').write_text(activity, encoding='utf-8')
     (out / 'QuadNative.java').write_text(native, encoding='utf-8')
+    (out / 'MobileUi.java').write_text(mobile_ui, encoding='utf-8')
 
     namespace = 'http://schemas.android.com/apk/res/android'
     xml.register_namespace('android', namespace)
