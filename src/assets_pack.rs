@@ -828,11 +828,14 @@ fn draw_screen(screen: &ImportScreen, runtime: &Runtime, state: &State) -> UiAct
     let line = |s:&str, y:f32, size:f32| text(font,s,x,top+y*k,size*k,WHITE,0.,width);
     let mut action = UiAction { choose:false, skip:false };
     let busy = matches!(state, State::Importing { .. });
+    let extracting = matches!(state, State::Importing { progress: ImportProgress::Extracting { .. }, .. });
     // Keep the two dots and the curve aligned regardless of the CJK font's metrics.
     for y in [52., 115.] { draw_circle(x+10.*k, top+y*k, 8.*k, WHITE); }
+    // `:(` normally; reverse the parenthesis into `:)` while extracting.
     let arc = |i:usize| {
         let t = i as f32 / 20. - 1.;
-        vec2(x+(47.+26.*t*t)*k, top+(83.+79.*t)*k)
+        let offset = if extracting { 73. - 26.*t*t } else { 47. + 26.*t*t };
+        vec2(x+offset*k, top+(83.+79.*t)*k)
     };
     for i in 0..40 {
         let (a,b) = (arc(i),arc(i+1));
