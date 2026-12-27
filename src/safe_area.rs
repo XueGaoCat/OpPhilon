@@ -66,8 +66,10 @@ impl Preview {
         let unit=v.w/b.w;
         let brightness=1.-profile.dim.clamp(0.,1.);
         let backdrop=|k|image(s.backdrop(d),r.x,r.y,r.w,r.h,Color::new(k,k,k,1.));
+        let heavy=format!("~{}",s.art(d));
+        let margin=|k|image(&heavy,r.x,r.y,r.w,r.h,Color::new(k,k,k,1.));
         draw_rectangle(r.x-6.,r.y-6.,r.w+12.,r.h+12.,a(BLACK,0.64));
-        backdrop(brightness*0.36);
+        margin(brightness*0.85);
         clip_rect(v,||{
             backdrop(brightness);
             draw_rectangle(v.x,v.y,v.w*0.37,7.*unit,WHITE);

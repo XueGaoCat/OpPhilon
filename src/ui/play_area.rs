@@ -133,7 +133,7 @@ pub fn current()->Option<Frame>{
     if layout()==Layout::Play{FRAME.get()}else{None}
 }
 
-/// Paint one continuous full-bleed illustration behind the viewport. The
+/// Paint a heavily blurred cover illustration behind the viewport. The
 /// scissored game camera subsequently draws only inside the safe frame.
 pub fn draw_margins(image_name:&str,brightness:f32)->Rect{
     let Some(frame)=current().filter(|f|f.inset())else{return bounds();};
@@ -143,8 +143,10 @@ pub fn draw_margins(image_name:&str,brightness:f32)->Rect{
     camera_out.target=full.center();
     camera_out.zoom=vec2(2./full.w,2./full.h);
     set_camera(&camera_out);
-    let k=brightness*0.36;
-    image(image_name,full.x,full.y,full.w,full.h,Color::new(k,k,k,1.));
+    let k=brightness*0.85;
+    // `~` asks the UI texture cache for its reduced-resolution, wide-blur
+    // variant; this is the same heavy blur used by menu backgrounds.
+    image(&format!("~{image_name}"),full.x,full.y,full.w,full.h,Color::new(k,k,k,1.));
     set_camera(&camera());
     full
 }

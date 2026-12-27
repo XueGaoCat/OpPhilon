@@ -230,7 +230,7 @@ impl App{
         let mut output=camera();
         let b=bounds();
         let brightness=1.-self.cfg.dim.clamp(0.,1.);
-        let art=play_area::draw_margins(s.backdrop(d),brightness);
+        let art=play_area::draw_margins(s.art(d),brightness);
         if self.cfg.low_res {
             let (rw,rh)=if b.w/b.h>=W/H {((450.*b.w/b.h).round() as u32,450)}
                 else{(800,(800.*b.h/b.w).round() as u32)};
