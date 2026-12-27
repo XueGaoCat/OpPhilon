@@ -5,7 +5,6 @@ use std::{path::PathBuf,sync::mpsc};
 
 #[derive(Default)]
 pub struct Skins {
-    picker:file_picker::Picker,
     rows:Vec<(String,Info)>, selected:usize, scroll:Scroll,
     preview:Option<Skin>, pending:Option<mpsc::Receiver<Result<String,String>>>,
     status:String, delete:bool, beat:f64, origin:Option<Scene>,
@@ -63,10 +62,6 @@ impl App {
         let drop=macroquad::input::get_dropped_files().into_iter().find_map(|f|f.path);
         let song=&self.db.songs[self.lib.song];
         menu_bg(song.backdrop(self.lib.diff),0.43,self.grid_time(),1.);
-        if self.skins.picker.active(){
-            if let Some(path)=self.skins.picker.show("选择要导入的材质包"){self.skins.import(path);}
-            return;
-        }
         if back(){
             if self.skins.delete{self.skins.delete=false;}
             else if end{
@@ -182,15 +177,11 @@ impl App {
         let import=interactive&&import_plate.clicked();
         let remove=interactive&&p.id().is_some()&&remove_plate.clicked();
         right("PHIRA  /  LOCAL",canvas_right()-55.,y0+54.,21.,a(WHITE,0.8));
-        fit(if crate::mobile::available(){"将材质包放入 OpPhilon/Skins/，再点「导入」"}else{"拖入 Phira 材质包 ZIP，或点击导入  ·  ↑ / ↓ 切换"},688.,bottom()-44.,20.,570.,a(WHITE,0.78));
+        fit(if crate::mobile::available(){"点「导入」选择文件，或预先放入 OpPhilon/Skins/"}else{"拖入 Phira 材质包 ZIP，或点击导入  ·  ↑ / ↓ 切换"},688.,bottom()-44.,20.,570.,a(WHITE,0.78));
         if !busy&&!p.delete{
             if import{
-                match p.picker.open("导入 Phira 材质包",skin::PACK_EXTENSIONS,skin::mobile_skin_files,
-                    "请将 ZIP、RESPACK 或 PHIRA 材质包放到 OpPhilon/Skins/ 后重试。"){
-                    Ok(Some(path))=>p.import(path),
-                    Ok(None)=>{},
-                    Err(e)=>p.status=e,
-                }
+                self.picker.open(file_picker::Kind::Skins);
+                return;
             }
             if apply&&!active{
                 let next=p.id().map(str::to_owned);

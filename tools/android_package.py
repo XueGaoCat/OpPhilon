@@ -30,6 +30,8 @@ def prepare(metadata, out, compile_sdk):
     native = (java / 'QuadNative.java').read_text(encoding='utf-8')
     mobile_ui = (Path(__file__).parent / 'android' / 'MobileUi.java').read_text(
         encoding='utf-8').replace('TARGET_PACKAGE_NAME', android['package'])
+    documents = (Path(__file__).parent / 'android' / 'MobileDocuments.java').read_text(
+        encoding='utf-8').replace('TARGET_PACKAGE_NAME', android['package'])
     load = 'System.loadLibrary("opphilon");'
     declaration = 'public class QuadNative {'
     install = 'QuadNative.activityOnCreate(this);'
@@ -56,10 +58,21 @@ def prepare(metadata, out, compile_sdk):
     public long mobileSafeInsets() { return MobileUi.safeInsets(); }
     public String mobileTakeInputText() { return MobileUi.takeInputText(); }
     public boolean mobileInputOpen() { return MobileUi.isInputOpen(); }
-    public void mobileCloseInput() { MobileUi.closeInput(); }''')
+    public void mobileCloseInput() { MobileUi.closeInput(); }
+    public boolean mobilePickFiles(String folder, String extensions, boolean multi) {
+        return MobileDocuments.open(this, folder, extensions, multi);
+    }
+    public String mobileTakeFiles() { return MobileDocuments.take(); }''')
+    result_marker = '//% MAIN_ACTIVITY_ON_ACTIVITY_RESULT'
+    if activity.count(result_marker) != 1:
+        raise ValueError('Could not locate the Miniquad document result callback')
+    activity = activity.replace(result_marker, '''if (!MobileDocuments.onResult(this, requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data);
+        }''')
     (out / 'MainActivity.java').write_text(activity, encoding='utf-8')
     (out / 'QuadNative.java').write_text(native, encoding='utf-8')
     (out / 'MobileUi.java').write_text(mobile_ui, encoding='utf-8')
+    (out / 'MobileDocuments.java').write_text(documents, encoding='utf-8')
 
     namespace = 'http://schemas.android.com/apk/res/android'
     xml.register_namespace('android', namespace)

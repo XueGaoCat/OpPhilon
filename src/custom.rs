@@ -2,25 +2,19 @@
 //! library. The render thread only receives completed, validated songs.
 use super::*;
 use crate::{data::Song, phira::Depot};
-use file_picker::Picker;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError}};
 
-const EXTENSIONS:&[&str]=&["pez","zip","pec","json","rpe","pgr"];
+pub(super) const EXTENSIONS:&[&str]=&["pez","zip","pec","json","rpe","pgr"];
 
-fn supported(path:&Path)->bool{
+pub(super) fn supported(path:&Path)->bool{
     let name=path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     !matches!(name.as_str(),"info.json"|"extra.json"|"line.json"|"connector.json"|"settings.json")
         && !name.ends_with("blockarealist.json")
         && path.extension().and_then(|s|s.to_str()).is_some_and(|ext|EXTENSIONS.iter().any(|x|x.eq_ignore_ascii_case(ext)))
 }
 
-fn mobile_charts()->Vec<PathBuf>{
-    crate::mobile::inbox::files(crate::mobile::inbox::CHARTS,supported)
-}
-
 #[derive(Default)]
 pub(super) struct Imports{
-    picker:Picker,
     worker:Option<Receiver<Result<Song,String>>>,
     total:usize,
     done:usize,
@@ -68,30 +62,9 @@ impl Imports{
 impl App{
     pub(super) fn pick_charts(&mut self){
         self.sound("Tap1");
-        if crate::mobile::available(){
-            match self.imports.picker.open("导入自定义谱面",EXTENSIONS,mobile_charts,
-                "请将 PEZ、ZIP 或谱面和配套音频放入 OpPhilon/Charts/。"){
-                Ok(Some(file))=>self.imports.start(Depot::custom(),vec![file]),
-                Err(e)=>self.notice(e),
-                _=>{}
-            }
-        }else{
-            #[cfg(any(target_os="windows",target_os="macos",target_os="linux"))]
-            if let Some(files)=rfd::FileDialog::new().set_title("导入自定义谱面（可多选）")
-                .add_filter("谱面文件",EXTENSIONS).pick_files(){
-                self.imports.start(Depot::custom(),files);
-            }
-        }
-        cancel_pointer();
+        self.picker.open(file_picker::Kind::Charts);
     }
     pub(super) fn local_import(&mut self)->bool{
-        if self.imports.picker.active(){
-            menu_bg("AllSongBlur",0.55,self.grid_time(),0.8);
-            if let Some(path)=self.imports.picker.show("导入自定义谱面"){
-                self.imports.start(Depot::custom(),vec![path]);
-            }
-            return true;
-        }
         if self.imports.worker.is_none(){
             if self.db.chapters[self.lib.chapter].image!=data::CUSTOM||!matches!(self.scene,Chapters|Songs){return false;}
             let files=macroquad::input::get_dropped_files().into_iter().filter_map(|v|v.path)

@@ -4,6 +4,8 @@ use std::{collections::{BTreeMap,BTreeSet}, fs, io, path::Path};
 use std::{collections::HashMap, sync::{LazyLock,RwLock}};
 
 pub const CUSTOM:&str="Custom";
+pub const RANDOM_ID:&str="Random.SobremSilentroom.0";
+pub const RANDOM_LETTERS:[&str;6]=["R","A","N","D","O","M"];
 static CHAPTER_MEDIA:LazyLock<RwLock<HashMap<String,String>>>=LazyLock::new(Default::default);
 
 pub fn media_path(path:&str)->String{
@@ -63,6 +65,13 @@ pub struct Song {
     #[serde(default)] pub variants:Vec<Variant>,
 }
 impl Song {
+    pub fn branch(&self,d:usize,letter:usize)->Option<(&Chart,&str)>{
+        if self.id!=RANDOM_ID||letter>=RANDOM_LETTERS.len(){return None;}
+        let difficulty=self.charts.get(d)?.key_name();
+        let variant=self.variants.get(letter)?;
+        let chart=variant.charts.iter().find(|c|c.key_name()==difficulty)?;
+        Some((chart,chart.audio.as_deref().unwrap_or(&variant.audio)))
+    }
     pub fn art(&self,d:usize)->&str {self.charts[d].cover.as_deref().unwrap_or(&self.cover)}
     pub fn backdrop(&self,d:usize)->&str {self.charts[d].blur.as_deref().unwrap_or(&self.blur)}
     pub fn track(&self,d:usize)->&str { self.charts[d].audio.as_deref().unwrap_or(&self.audio) }

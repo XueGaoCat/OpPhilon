@@ -31,7 +31,7 @@ zip = { version = "4.6", default-features = false, features = ["deflate-flate2"]
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
-# Mobile platforms use the in-game picker for their import directories.
+# Native picker fallback on desktop. Windows also has the in-game browser.
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 rfd = { version = "0.15.4", default-features = false }
 
@@ -47,7 +47,8 @@ ndk-context = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 objc2 = "0.6.4"
 objc2-foundation = "0.3.2"
-objc2-ui-kit = "0.3.2"
+objc2-ui-kit = { version = "0.3.2", features = ["objc2-uniform-type-identifiers"] }
+objc2-uniform-type-identifiers = "0.3.2"
 block2 = "0.6"
 dispatch2 = "0.3"
 

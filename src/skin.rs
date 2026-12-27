@@ -136,12 +136,6 @@ fn local(dir:&Path,n:&str)->Result<Option<Vec<u8>>,String>{
 pub fn remove(id:&str)->Result<(),String>{fs::remove_dir_all(directory(id)?).map_err(err)}
 pub const PACK_EXTENSIONS:&[&str]=&["zip","respack","phira"];
 
-pub fn mobile_skin_files()->Vec<PathBuf>{
-    crate::mobile::inbox::files(crate::mobile::inbox::SKINS, |path|
-        path.extension().and_then(|e|e.to_str())
-            .is_some_and(|e|PACK_EXTENSIONS.iter().any(|ext|e.eq_ignore_ascii_case(ext))))
-}
-
 pub fn installed()->Vec<(String,Info)>{
     let mut out=Vec::new();
     if let Ok(entries)=fs::read_dir(ROOT){for e in entries.flatten(){

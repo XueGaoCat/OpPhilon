@@ -191,33 +191,6 @@ fn install_into(path: &Path, base: &Path) -> Result<String,String> {
     Err("同名字体过多，请重命名后再试".into())
 }
 
-// On mobile, let the player choose from files in the app folder. Only
-// explicitly named font packs are considered ZIPs in the shared root.
-pub fn mobile_files() -> Vec<PathBuf> {
-    let Ok(root)=std::env::current_dir() else {return vec![];};
-    let mut roots=vec![root.clone()];
-    if let Some(parent)=root.parent().filter(|p|p.ends_with("Documents")) {
-        roots.push(parent.to_owned());
-    }
-    let mut files=vec![];
-    for root in roots {
-        for dir in [root.clone(),root.join("Fonts")] {
-            for item in fs::read_dir(&dir).into_iter().flatten().flatten() {
-                let path=item.path();
-                if !item.file_type().is_ok_and(|kind|kind.is_file()) {continue;}
-                let ext=extension(&path);
-                let name=item.file_name().to_string_lossy().to_ascii_lowercase();
-                if EXTENSIONS.contains(&ext.as_str()) || (ext=="zip" &&
-                    (dir!=root || name.starts_with("font") || name.starts_with("noto_sans"))) {
-                    files.push(path);
-                }
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

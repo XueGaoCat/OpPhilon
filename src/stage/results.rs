@@ -82,7 +82,7 @@ fn frame(p: Plate, spread: f32) {
     draw_mesh(&Mesh { vertices, indices, texture: None });
 }
 
-fn cover_card(layout: Layout, song: &data::Song, diff: usize, mirror: bool) {
+fn cover_card(layout: Layout, song: &data::Song, diff: usize, mirror: bool, branch: Option<usize>) {
     let p = layout.art;
     let u = layout.unit;
     let left = p.cx() - 500. * u;
@@ -101,6 +101,10 @@ fn cover_card(layout: Layout, song: &data::Song, diff: usize, mirror: bool) {
     let name_x = left + 54.7 * u;
     let max_title = (597.2 * u).min(end_x - width - name_x - 24. * u);
     trimmed(&song.title, name_x, end - 65. * u, 70. * u, max_title, WHITE);
+    if let Some(letter) = branch.and_then(|i| data::RANDOM_LETTERS.get(i)) {
+        let x = name_x + text_width(&song.title, 70. * u).min(max_title - 72. * u) + 16. * u;
+        label(letter, x, end - 65. * u, 70. * u, a(WHITE, 0.53));
+    }
     fit(&level, end_x - width, end - 42. * u, 30. * u, max_difficulty, WHITE);
 }
 
@@ -245,7 +249,7 @@ impl App {
         for p in [layout.score, layout.summary, layout.counts] {
             p.fill(a(BLACK, 128. / 255.));
         }
-        cover_card(layout, s, d, self.cfg.mirror && !self.stage.tutorial);
+        cover_card(layout, s, d, self.cfg.mirror && !self.stage.tutorial, self.stage.branch);
         let ranked = !self.stage.auto && !self.stage.tutorial && self.stage.event.is_none() && self.rehearsal.is_none();
         score_card(layout, stats, ranked.then_some(self.stage.best), t);
         breakdown(layout, stats, t);

@@ -342,7 +342,6 @@ impl Play {
                     if n.kind == Kind::Flick {
                         n.state = State::Armed;
                     } else {
-                        c.holding = n.kind == Kind::Hold;
                         let grade = Grade::at(now - n.time);
                         let bad_position = if grade == Grade::Bad {
                             let line = &self.lines[n.line];
@@ -382,9 +381,7 @@ impl Play {
                 if auto {
                     contact = now;
                 } else if contact < now
-                    && let Some(c) = contacts.iter_mut().filter(|c| !c.holding && c.reaches(n, pose))
-                        .min_by(|a, b| a.distance(n, pose).total_cmp(&b.distance(n, pose))) {
-                    c.holding = true;
+                    && contacts.iter().any(|c| c.reaches(n, pose)) {
                     contact = now;
                 }
                 // A brief tracking dropout is allowed. The last 200 ms can
@@ -509,6 +506,27 @@ mod tests {
         let sounds=p.advance(0.89,false,std::slice::from_mut(&mut finger));
         assert_eq!(sounds,vec![0]);
         assert_eq!(p.stats().early,1);
+    }
+
+    #[test]
+    fn holds_are_not_bound_to_their_starting_finger(){
+        const TWO_HOLDS:&[u8]=br#"{"formatVersion":3,"offset":0,"judgeLineList":[{"bpm":60,
+            "notesAbove":[
+                {"type":3,"time":64,"holdTime":32,"positionX":0,"speed":1},
+                {"type":3,"time":64,"holdTime":32,"positionX":0,"speed":1}
+            ],"notesBelow":[]}]}"#;
+        let mut p=Play::new(TWO_HOLDS).unwrap();
+        let first=Contact{pressed:true,position:Some(vec2(800.,0.)),..Default::default()};
+        let second=Contact{pressed:true,position:Some(vec2(800.,0.)),..Default::default()};
+        assert_eq!(p.advance(2.,false,&mut [first,second]),vec![0,0]);
+        // The first finger leaves immediately; the remaining contact must be
+        // able to sustain both holds without being marked as already "used".
+        let mut remaining=Contact{position:Some(vec2(800.,0.)),..Default::default()};
+        assert!(p.advance(2.1,false,std::slice::from_mut(&mut remaining)).is_empty());
+        p.advance(2.5,false,std::slice::from_mut(&mut remaining));
+        p.advance(3.,false,std::slice::from_mut(&mut remaining));
+        assert_eq!(p.stats().miss,0);
+        assert_eq!(p.stats().perfect,2);
     }
 
     #[test]

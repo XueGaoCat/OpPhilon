@@ -7,6 +7,7 @@
 //! `save/` and the Phira package store all live next to the imported pack.
 
 use crate::ui::Layout;
+use crate::app::file_picker::{Kind,Picker};
 use macroquad::input::get_dropped_files;
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -156,6 +157,18 @@ fn read_pending_path(root: &Path) -> Option<PathBuf> {
 
 fn enter_data_root(root:&Path)->Result<(),String>{
     fs::create_dir_all(root).map_err(|e|format!("无法创建数据目录 {}  {e}",root.display()))?;
+    #[cfg(any(target_os="android",target_os="ios"))]
+    {
+        fs::read_dir(root).map_err(|e|format!("无法读取数据目录 {}  {e}",root.display()))?;
+        // A directory pre-created over USB or adb may exist but belong to
+        // another user. Detect this before the first pack import starts.
+        let probe=root.join(format!(".opphilon-write-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()));
+        let file=fs::File::create_new(&probe)
+            .map_err(|e|format!("无法写入数据目录 {}  {e}",root.display()))?;
+        drop(file);
+        let _=fs::remove_file(probe);
+    }
     env::set_current_dir(root).map_err(|e|format!("无法进入数据目录 {}  {e}",root.display()))
 }
 
@@ -193,7 +206,7 @@ pub fn prepare() -> Result<Runtime, String> {
     } else {
         let preferred=if let Some(dir)=data_dir{absolute(&PathBuf::from(dir),&cwd)}else{default_data_root()};
         let mut candidates=vec![preferred];
-        if arg_value(&args,&["--data-dir"]).is_none(){
+        if !crate::mobile::available()&&arg_value(&args,&["--data-dir"]).is_none(){
             candidates.extend(fallback_data_roots());
         }
         let mut last_error=None;
@@ -239,26 +252,6 @@ fn pack_directory(root:&Path)->Vec<PathBuf>{
         .filter(|p|p.is_file()&&is_pack_file(p)).collect();
     files.sort();
     files
-}
-
-/// Native picker used by both the import screen and Settings.
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-pub fn pick_packs() -> Vec<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title("选择必备底包或章节包（可多选）")
-        .add_filter("OpPhilon AssetsPack", PACK_EXTENSIONS)
-        .pick_files().unwrap_or_default()
-}
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn pick_packs() -> Vec<PathBuf> {
-    env::current_dir().map(|root|mobile::discover(&root,false)).unwrap_or_default()
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux",
-              target_os = "android", target_os = "ios")))]
-pub fn pick_packs() -> Vec<PathBuf> {
-    Vec::new()
 }
 
 pub fn is_pack_file(path: &Path) -> bool {
@@ -864,7 +857,7 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
             } else if existing {
                 ("OpPhilon 已安装游戏资源。", "可以单独添加或更新章节包，已安装的其他章节会保留。", "ASSETS_PACK_INSTALLED")
             } else if cfg!(any(target_os = "android", target_os = "ios")) {
-                ("请安装必备底包。", "将 Base 和所需章节的 ZIP 放入下方目录，或复制整个 AssetsPacks 文件夹，再点「读取资源包」。", "ASSETS_PACK_REQUIRED")
+                ("请安装必备底包。", "点「选择资源包」同时选取 Base 和所需章节的 ZIP，或将整个 AssetsPacks 文件夹放入下方目录。", "ASSETS_PACK_REQUIRED")
             } else {
                 ("请安装必备底包。", "可同时选择或拖入底包和多个章节包，也可以稍后在章节页添加。", "ASSETS_PACK_REQUIRED")
             };
@@ -880,7 +873,7 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
                 crate::ui::middle(label,r.center().x,r.center().y,27.*k,r.w-26.*k,if hover {blue} else {WHITE});
                 crate::ui::activated(|p|r.contains(p))
             };
-            let choose = if cfg!(any(target_os="android",target_os="ios")) { "读取资源包" }
+            let choose = if cfg!(any(target_os="android",target_os="ios")) { "选择资源包" }
                 else if error.is_some() { "重新选择资源包" } else { "选择 AssetsPack" };
             action.choose = button(0.,325.,choose) || is_key_pressed(KeyCode::Enter);
             action.skip = existing && button(351.,270.,"使用现有资源");
@@ -1245,6 +1238,28 @@ fn poll_worker(state: &mut State) -> Result<bool, ()> {
     Ok(false)
 }
 
+/// Explain a platform storage error even before the asset tree is available.
+#[cfg(any(target_os="android",target_os="ios"))]
+pub(crate) async fn retry_storage(reason:&str)->bool{
+    use crate::ui::{self,Plate};
+    ui::set_layout(Layout::Wide);
+    loop{
+        clear_background(color_u8!(0,105,192,255));
+        ui::begin();
+        ui::label("无法访问 OpPhilon 数据目录",226.,183.,44.,WHITE);
+        for (n,line) in wrap_text(reason,25.,1110.).iter().take(5).enumerate(){
+            ui::label(line,226.,265.+n as f32*36.,25.,WHITE);
+        }
+        ui::fit("请检查存储空间和目录权限。如果文件夹是从电脑复制的，请先备份文件，",226.,488.,27.,1134.,WHITE);
+        ui::fit("再让应用自行创建 OpPhilon 目录，并通过「系统文件」导入。",226.,536.,27.,1134.,WHITE);
+        let retry=Plate::new(222.,624.,249.,77.);
+        retry.fill(WHITE);retry.caption("重试",28.,ui::INK);
+        if retry.clicked()||is_key_pressed(KeyCode::Enter){ui::cancel_pointer();return true;}
+        if ui::escape()||is_quit_requested(){return false;}
+        next_frame().await;
+    }
+}
+
 /// First-run import screen. Returns true when assets are ready to load.
 pub async fn import_screen(
     runtime: &Runtime,
@@ -1255,11 +1270,18 @@ pub async fn import_screen(
     let _ = env::set_current_dir(&runtime.root);
     let allow_return=initial_error.is_none();
     let mut state = State::Idle { error: initial_error };
+    let mut picker=Picker::default();
     loop {
         clear_background(BLACK);
         crate::ui::begin();
         if is_quit_requested() {
             return false;
+        }
+        if picker.active(){
+            crate::ui::full_gradient(color_u8!(49,101,147,255),color_u8!(18,32,55,255));
+            if let Some(chosen)=picker.show(){files=chosen;}
+            next_frame().await;
+            continue;
         }
         if matches!(state, State::Idle { .. }) && is_key_pressed(KeyCode::Escape) {
             crate::assets_pack::clear_pending();
@@ -1283,10 +1305,7 @@ pub async fn import_screen(
         }
         let action = draw_screen(runtime, &state);
         if action.choose && matches!(state, State::Idle { .. }) {
-            files=pick_packs();
-            if files.is_empty() && cfg!(any(target_os="android",target_os="ios")) {
-                state = State::Idle { error: Some("未找到资源包。请将 Base 和章节 ZIP 放在下方目录、Packs 或 AssetsPacks 文件夹内，无需解压。".into()) };
-            }
+            picker.open(Kind::Packs);
         }
         if action.skip && matches!(state, State::Idle { .. }) {
             clear_pending();

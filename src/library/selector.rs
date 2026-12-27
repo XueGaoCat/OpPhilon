@@ -63,31 +63,40 @@ fn labelled_arrow(x:f32,y:f32,down:bool){
     }
 }
 impl App{
-    fn draw_row(&self,index:usize,panel:Plate,level:&str){
-        let track=&self.db.songs[self.lib.list[index]];
-        let x=panel.x+45.;
+    fn draw_row(&self,id:usize,panel:Plate,level:&str){
+        let track=&self.db.songs[id];
+        let left=panel.x.max(bounds().x)+19.;
+        let end=panel.x+panel.w;
         let y=panel.cy();
-        let text_x=x.max(27.);
-        trimmed(&track.title,text_x,y,30.,(x+348.-text_x).max(130.),WHITE);
+        let art=Plate::new(left,y-26.,83.,52.);
+        let text_x=if end-left>432.{
+            art.fill(BLACK);
+            if !track.thumb.is_empty(){art.cover(&track.thumb,a(WHITE,0.86));}
+            left+105.
+        }else{left};
+        let width=(end-139.-text_x).max(115.);
+        trimmed(&track.title,text_x,y-12.,26.,width,WHITE);
+        trimmed(&track.composer,text_x-6.,y+17.,17.,width+4.,a(WHITE,0.69));
         if let Some(dx)=track.charts.iter().position(|c|c.key_name()==level)
-            .or_else(||track.charts.iter().position(|c|c.difficulty==level||c.short_name()==level)){
+            .or_else(||track.charts.iter().position(|c|c.difficulty==level||c.short_name()==level))
+            .or_else(||self.db.chapters[self.lib.chapter].community().then_some(0)){
             let b=self.cfg.best(track,dx);
-            if b.total>0{rank(b,x+367.,y,57.);}
-            center(&level_text(&track.charts[dx]),x+446.,y,44.,WHITE);
+            if b.total>0{rank(b,end-106.,y,51.);}
+            center(&level_text(&track.charts[dx]),end-50.,y,38.,WHITE);
+        }else{
+            center("–",end-50.,y,27.,a(WHITE,0.4));
         }
     }
     fn draw_list(&mut self,slide:f32)->Option<usize>{
         let lib=&self.lib;
         let song=&self.db.songs[lib.song];
         let level=song.charts[lib.diff].key_name();
-        let pos=lib.scroll.pos/LIST_STEP;
-        let chosen=lib.cursor();
+        let (rows,pos)=lib.displayed();
         let mut tapped=None;
-        // The cover and selected ribbon stay centred. Extend the same 15°
-        // lane both ways on taller screens, including the rows under the bar.
+        // Clip both artwork and text below the fixed toolbar.
         let lane=Plate::top(225.-slide,0.,563.,H);
-        let (y0,y1)=(top(),bottom());
-        lane.row(y0,y1-y0).fill(a(BLACK,0.17));
+        let (y0,y1)=(top()+105.,bottom());
+        lane.row(y0,y1-y0).fill(a(BLACK,0.29));
         // The list is masked behind a fixed ribbon, keeping the title steady
         // even if a fling advances several songs within one refresh.
         for above in [true,false] {
@@ -96,15 +105,17 @@ impl App{
             clip_rows(visible.start,visible.end,||{
                 let first=(pos+(visible.start-origin)/LIST_STEP-0.5).ceil().max(0.) as usize;
                 let end=(pos+(visible.end-origin)/LIST_STEP+0.5).ceil().max(0.) as usize;
-                for j in first..end.min(lib.list.len()){
+                for (j,&id) in rows.iter().enumerate().take(end).skip(first){
                     let d=j as f32-pos;
-                    if j==chosen&&d.abs()<0.24 {continue;}
+                    if id==lib.song&&d.abs()<0.24 {continue;}
                     let y=origin+LIST_STEP*d;
                     let row=lane.row(y-LIST_STEP/2.,LIST_STEP);
-                    let inside=|p:Vec2| p.y>y0+105. && visible.contains(&p.y) && row.contains(p);
-                    if !self.gallery && inside(mouse()){row.fill(a(WHITE,0.056));}
-                    self.draw_row(j,row,level);
-                    if activated(inside){tapped=Some(j);}
+                    let inside=|p:Vec2| visible.contains(&p.y) && row.contains(p);
+                    let opacity=smooth((y-y0+8.)/52.)*smooth((y1-y+23.)/42.);
+                    if opacity<0.01{continue;}
+                    if !self.gallery && inside(mouse()){row.fill(a(WHITE,0.056*opacity));}
+                    with_alpha(opacity,||self.draw_row(id,row,level));
+                    if activated(inside){tapped=lib.list.iter().position(|&song|song==id);}
                 }
             });
         }
@@ -118,11 +129,12 @@ impl App{
         let chart=&song.charts[d];
         let mirror=self.cfg.mirror&&!lib.challenge;
         p.shadow(13.,0.36);
-        if lib.scroll.moving() && lib.list.len()>1{
-            let u=(lib.scroll.pos/LIST_STEP).clamp(0.,(lib.list.len()-1) as f32);
+        let (rows,pos)=lib.displayed();
+        if (lib.scroll.moving()||lib.shuffling()) && rows.len()>1{
+            let u=pos.clamp(0.,(rows.len()-1) as f32);
             let start=u.floor() as usize;
-            for i in start..=(start+1).min(lib.list.len()-1){
-                let s=&self.db.songs[lib.list[i]];
+            for (i,&song_id) in rows.iter().enumerate().skip(start).take(2){
+                let s=&self.db.songs[song_id];
                 let dx=s.diff(&chart.difficulty);
                 let image=s.charts[dx].cover.as_deref().unwrap_or(&s.thumb);
                 draw_cover_slice(p,(i as f32-u)*p.h,image);
@@ -212,7 +224,7 @@ impl App{
         }
         if let Some(i)=change{self.change_diff(i);}
     }
-    fn toolbar(&mut self)->bool{
+    fn toolbar(&mut self,interactive:bool)->bool{
         let dy=top();
         // On tall windows the header moves up, but stays clear of the profile.
         let dx=0.;
@@ -236,28 +248,36 @@ impl App{
         quad(x-14.,y+7.,28.,4.,2.,accent);
         center("材质包",x,74.+dy,16.,accent);
         Plate::new(660.+dx,33.+dy,1.,44.).fill(a(WHITE,0.65));
-        if skins.clicked()||key(KeyCode::K){self.sound("Tap1");self.open_skins();return true;}
+        if interactive&&(skins.clicked()||key(KeyCode::K)){self.sound("Tap1");self.open_skins();return true;}
         let arrow=bar.col(0.,56.);
         let chapter=&self.db.chapters[self.lib.chapter];
-        let order=bar.col(56.,if chapter.community(){128.}else{242.});
-        if chapter.community(){
+        let order=bar.col(56.,128.);
+        if !self.lib.challenge{
             let custom=chapter.image==data::CUSTOM;
+            let phira=chapter.image==crate::phira::CHAPTER;
             let online=bar.col(184.,148.);
             online.fill(a(CYAN_LIGHT,if online.hover(){0.25}else{0.11}));
             workshop::download_symbol(online.cx(),online.cy()-12.,0.8,CYAN_LIGHT);
-            center(if custom{"导入谱面"}else{"在线谱面"},online.cx()-5.,online.cy()+20.,17.,WHITE);
-            if online.clicked()||key(if custom{KeyCode::I}else{KeyCode::P}){
-                if custom{self.pick_charts();}else{self.sound("Tap1");self.open_phira();}
+            center(if phira{"在线谱面"}else{"导入谱面"},online.cx()-5.,online.cy()+20.,17.,WHITE);
+            let open=search::ctrl()&&key(KeyCode::O);
+            if interactive&&(online.clicked()||custom&&key(KeyCode::I)||phira&&key(KeyCode::P)||open){
+                if phira&&!open{self.sound("Tap1");self.open_phira();}else{
+                    self.lib.settle(&self.db);
+                    self.pick_charts();
+                }
                 return true;
             }
+        }else{
+            bar.col(184.,148.).caption("课题模式",21.,CYAN_LIGHT);
         }
+        if !interactive{return true;}
         let random=bar.col(334.,117.);
         let settings=bar.col(451.,116.);
         if arrow.clicked(){
             self.lib.reverse=!self.lib.reverse;self.lib.sort(&self.db,&self.cfg);self.sound("Tap1");
         }else if order.clicked()||key(KeyCode::Tab){
             self.lib.order=(self.lib.order+1)%4;self.lib.sort(&self.db,&self.cfg);self.sound("Tap1");
-        }else if random.clicked(){self.random();}
+        }else if self.random_control(random){return true;}
         else if settings.clicked(){self.sound("Tap1");self.open_settings(0);return true;}
         if self.profile(){self.toggle_player_id();}
         if back(){
@@ -265,14 +285,14 @@ impl App{
         }
         false
     }
-    fn course_bar(&mut self,p:Plate){
+    fn course_bar(&mut self,p:Plate,interactive:bool){
         let area=p.row(456.7,123.5);
         area.fill(a(BLACK,0.83));
         let undo=area.col(0.,99.);
         let opacity=if self.lib.picks.is_empty(){0.48}else{1.};
         icon("UNDO",undo.cx(),undo.cy()-16.,32.,a(WHITE,opacity));
         center("UNDO",undo.cx()-6.,undo.cy()+22.,18.,a(WHITE,opacity));
-        if (undo.clicked()||key(KeyCode::Backspace)) && self.lib.picks.pop().is_some(){self.sound("Tap2");}
+        if interactive&&(undo.clicked()||key(KeyCode::Backspace)) && self.lib.picks.pop().is_some(){self.sound("Tap2");}
         for (j,text) in ["1st","2nd","3rd"].into_iter().enumerate(){
             let slot=area.col(99.+j as f32*199.7,199.7);
             if let Some(&(i,d))=self.lib.picks.get(j){
@@ -293,28 +313,73 @@ impl App{
         }else{select.caption("Select",28.,INK);}
         if select.clicked() && enabled{self.add_pick();}
     }
+    fn song_search(&mut self,p:Plate)->bool{
+        let band=p.row(p.y-53.,51.);
+        band.fill(a(BLACK,0.69));
+        band.col(0.,5.).fill(CYAN_LIGHT);
+        let before=self.lib.search.text.clone();
+        let typing=self.lib.search.show(band.col(297.,304.),"搜索曲名、曲师、谱师","搜索本章曲目");
+        if before!=self.lib.search.text||!typing&&escape()&&!before.is_empty()&&!self.lib.detail{
+            if before==self.lib.search.text{self.lib.search.clear();}
+            self.lib.detail=false;
+            self.lib.sort(&self.db,&self.cfg);
+        }else if typing&&!self.lib.centered(){self.lib.settle(&self.db);}
+        let chapter=&self.db.chapters[self.lib.chapter];
+        let count=self.lib.list.len();
+        let current=if count==0{0}else{self.lib.cursor()+1};
+        let filtered=!self.lib.search.text.trim().is_empty();
+        let index=format!("{current} / {count}");
+        let reserve=text_width(&index,17.).min(97.);
+        trimmed(&chapter.name,band.x+20.,band.cy(),22.,244.-reserve,WHITE);
+        right(&index,band.x+278.,band.cy()+1.,17.,if filtered{CYAN_LIGHT}else{a(WHITE,0.68)});
+        let details=band.col(603.,95.);
+        if self.lib.detail||details.hover(){details.fill(a(CYAN_LIGHT,0.18));}
+        details.caption(if self.lib.detail{"收起"}else{"详情"},20.,a(WHITE,if count==0{0.38}else{1.}));
+        if !typing&&count>0&&details.clicked(){self.toggle_detail();}
+        typing||before!=self.lib.search.text
+    }
+
     pub fn songs(&mut self){
-        if self.lib.list.is_empty(){self.lib.sort(&self.db,&self.cfg);}
-        self.selection_input();
-        self.preview();
+        if self.lib.list.is_empty()&&self.lib.search.text.is_empty(){self.lib.sort(&self.db,&self.cfg);}
         let s=&self.db.songs[self.lib.song];
         menu_bg(s.backdrop(self.lib.diff),0.43,self.grid_time(),1.);
         let slide=(1.-ease(self.page_time*3.6))*94.;
         let p=cover_panel().offset(slide,0.);
+        let typing=self.song_search(p);
+        if self.lib.list.is_empty(){
+            if self.lib.preview.take().is_some(){self.audio.stop();}
+            p.fill(a(BLACK,0.57));
+            center("没有匹配的曲目",p.cx()+11.,p.cy()-48.,34.,WHITE);
+            let clear=p.row(p.cy()+15.,61.).col(246.,206.);
+            clear.fill(if clear.hover(){WHITE}else{CYAN_LIGHT});
+            clear.caption("清除搜索",22.,INK);
+            if clear.clicked(){
+                self.lib.search.clear();
+                self.lib.sort(&self.db,&self.cfg);
+            }
+            self.toolbar(!typing);
+            return;
+        }
+        if !typing{self.selection_input();self.preview();}
         let tapped=self.draw_list(slide);
         let showing_detail=self.lib.detail;
         self.song_cover(p);
+        if !typing&&!showing_detail&&self.art_branch(p){return;}
         self.difficulty(INFO.offset(slide,0.));
-        if self.lib.challenge {self.course_bar(p);}
+        if self.lib.challenge {self.course_bar(p,!typing);}
         else{
             MIRROR.fill(if self.cfg.mirror{a(WHITE,0.81)}else{a(BLACK,0.59)});
             MIRROR.caption("Mirror",20.,if self.cfg.mirror{INK}else{a(WHITE,0.82)});
             if MIRROR.clicked(){self.cfg.mirror=!self.cfg.mirror;}
+            let auto=INFO.row(MIRROR.y,MIRROR.h).col(INFO.w-121.,121.);
+            auto.fill(if self.lib.auto{CYAN_LIGHT}else{a(BLACK,0.59)});
+            auto.caption("Auto",20.,if self.lib.auto{INK}else{a(WHITE,0.82)});
+            if auto.clicked(){self.lib.auto=!self.lib.auto;}
             if self.db.chapters[self.lib.chapter].community(){
                 let s=&self.db.songs[self.lib.song];
                 let c=&s.charts[self.lib.diff];
                 let source=if s.chapter==data::CUSTOM{"自定义谱面".to_owned()}else{format!("Phira   #{}",s.id.trim_start_matches("Phira."))};
-                fit(&format!("{source}     /     {}    ·    {} Notes",c.format,c.notes),793.,769.,20.,443.,a(WHITE,0.86));
+                fit(&format!("{source}     /     {}    ·    {} Notes",c.format,c.notes),793.,769.,20.,421.,a(WHITE,0.86));
             }
         }
         let enabled=!self.lib.challenge||self.lib.picks.len()==3;
@@ -325,7 +390,7 @@ impl App{
         play_triangle(right_edge-93.*scale,play.cy(),53.*scale,3.8*scale,BLACK);
         if self.lib.auto{right("AUTOPLAY",right_edge-52.*scale,bottom()-27.*scale,22.*scale,WHITE);}
         if showing_detail && escape(){return;}
-        if self.toolbar(){return;}
+        if self.toolbar(!typing){return;}
         if let Some(i)=tapped{
             self.lib.select(&self.db,i);self.sound("Tap5");
         }

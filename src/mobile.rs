@@ -6,6 +6,8 @@
 //! polling the result and stays fully in charge of saving the profile.
 
 pub(crate) mod inbox;
+#[cfg(any(test,target_os="android",target_os="ios"))]
+pub(crate) mod documents;
 
 /// Android's emulated storage can keep the old FUSE path for a child of a
 /// renamed directory. A stat can succeed while open still returns ENOENT.
@@ -69,7 +71,7 @@ mod imp {
     };
     use macroquad::miniquad::native::android::ACTIVITY;
 
-    fn with_env<T>(
+    pub(super) fn with_env<T>(
         f: impl FnOnce(&mut jni::Env<'_>) -> jni::errors::Result<T>,
     ) -> Option<T> {
         let context = ndk_context::android_context();
@@ -83,7 +85,7 @@ mod imp {
     /// cannot see application classes. Call instance methods on Miniquad's
     /// Activity global reference instead; MainActivity forwards them to
     /// MobileUi in Java.
-    fn activity<'local>(env: &mut jni::Env<'local>) -> jni::errors::Result<JObject<'local>> {
+    pub(super) fn activity<'local>(env: &mut jni::Env<'local>) -> jni::errors::Result<JObject<'local>> {
         let raw = unsafe { ACTIVITY };
         if raw.is_null() {
             return Err(jni::errors::Error::NullPtr("android activity"));

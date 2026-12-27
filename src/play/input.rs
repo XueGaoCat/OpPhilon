@@ -40,7 +40,6 @@ pub(super) struct Contact {
     pub position: Option<Vec2>,
     pub pressed: bool,
     pub flick: bool,
-    pub holding: bool,
 }
 
 impl Contact {
@@ -99,7 +98,6 @@ impl Inputs {
                 position: Some(position),
                 pressed,
                 flick,
-                holding: false,
             });
         };
         let touches = touches();

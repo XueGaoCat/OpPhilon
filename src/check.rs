@@ -18,7 +18,7 @@ fn log(message:&str){
 }
 
 impl App{
-    async fn pointer_frame(&mut self,p:Vec2,down:bool,press:bool,release:bool,t:f32){
+    pub(super) async fn pointer_frame(&mut self,p:Vec2,down:bool,press:bool,release:bool,t:f32){
         clear_background(BLACK);
         begin_pointer(p,down,press,release);
         self.page_time=t;
@@ -26,11 +26,11 @@ impl App{
         next_frame().await;
     }
 
-    async fn inspect(&mut self,t:f32){
+    pub(super) async fn inspect(&mut self,t:f32){
         self.pointer_frame(motion::idle_position(),false,false,false,t).await;
     }
 
-    async fn tap(&mut self,x:f32,y:f32){
+    pub(super) async fn tap(&mut self,x:f32,y:f32){
         let pos=vec2(x,y);
         self.pointer_frame(pos,true,true,false,1.1).await;
         self.pointer_frame(pos,false,false,true,1.14).await;
@@ -135,10 +135,135 @@ impl App{
         self.swipe(vec2(200.,630.),vec2(200.,350.)).await;
         assert_ne!(self.lib.song,self.db.find("Glaciaxion"));
         let old=self.lib.song;
-        self.tap(601.,52.).await;assert_ne!(self.lib.song,old);
+        self.tap(601.,52.).await;
+        assert!(self.lib.shuffling());
+        assert_eq!(self.lib.song,old,"random must not teleport");
+        for _ in 0..28{
+            if !self.lib.shuffling(){break;}
+            self.lib.tick_shuffle(&self.db,0.05);
+            self.inspect(1.4).await;
+        }
+        assert!(!self.lib.shuffling()&&self.lib.centered());
+        assert_ne!(self.lib.song,old);
         clear_background(BLACK);begin_pointer(motion::idle_position(),false,false,false);
         self.draw();screenshot("songs-toolbar");next_frame().await;
         log("PASS fixed selection / order / difficulty / mirror / artwork and list swipes / random");
+    }
+
+    async fn check_interrupted_song_scroll(&mut self){
+        for (point,step,release) in [(vec2(215.,440.),motion::LIST_STEP,false),
+            (vec2(1100.,496.),motion::COVER_HEIGHT,true)]{
+            self.select_song(self.db.find("Glaciaxion"));self.finish_transition(Songs).await;
+            assert!(self.lib.centered());
+            let end=point-vec2(0.,step*0.48);
+            self.pointer_frame(point,true,true,false,1.).await;
+            self.pointer_frame(end,true,false,false,1.02).await;
+            assert!(!self.lib.centered());
+            if release{self.pointer_frame(end,false,false,true,1.04).await;}
+            // On touch screens another finger can open Settings before the
+            // first release is delivered. Also cover a fling after release.
+            self.tap(718.,top()+52.).await;
+            let selected=(self.lib.song,self.lib.diff);
+            self.finish_transition(Settings).await;
+            self.tap(58.,top()+55.).await;
+            self.finish_transition(Songs).await;
+            assert!(self.lib.centered(),"interrupted selection must settle on return");
+            assert_eq!((self.lib.song,self.lib.diff),selected);
+            assert_eq!(self.lib.preview,Some(selected));
+            self.inspect(1.25).await;
+            assert!(self.lib.centered());
+        }
+        log("PASS interrupted list drag / cover fling / settings restores selected song and preview");
+    }
+
+    async fn check_search(&mut self){
+        self.select_song(self.db.find("Glaciaxion"));self.finish_transition(Songs).await;
+        let total=self.lib.list.len();
+        self.tap(1220.,155.).await;
+        assert!(self.lib.search.editing());
+        self.lib.search.text="gLaciaxion".into();
+        self.lib.sort(&self.db,&self.cfg);
+        self.tap(1472.,155.).await;
+        assert!(!self.lib.search.editing());
+        assert!(self.lib.detail);
+        assert!(self.lib.list.len()<total&&self.lib.list.contains(&self.db.find("Glaciaxion")));
+        self.tap(1472.,155.).await;
+        assert!(!self.lib.detail);
+        self.tap(718.,top()+52.).await;self.finish_transition(Settings).await;
+        self.tap(58.,top()+55.).await;self.finish_transition(Songs).await;
+        assert_eq!(self.lib.search.text,"gLaciaxion");
+        assert!(self.lib.centered());
+        self.lib.search.text="__no_such_track__".into();
+        self.lib.sort(&self.db,&self.cfg);
+        self.inspect(1.).await;
+        assert!(self.lib.list.is_empty()&&self.lib.preview.is_none());
+        self.tap(1507.,779.).await;self.expect(Songs);
+        self.tap(1090.,443.).await;
+        assert!(self.lib.search.text.is_empty()&&self.lib.centered());
+        assert_eq!(self.lib.list.len(),total);
+        self.inspect(1.1).await;
+        let auto=self.lib.auto;
+        self.tap(1290.,765.).await;assert_ne!(self.lib.auto,auto);
+        self.tap(1290.,765.).await;assert_eq!(self.lib.auto,auto);
+        log("PASS song search / filtered settings return / no stale preview or play / clear / detail / auto");
+    }
+
+    async fn check_random_branches(&mut self){
+        let Some(id)=self.db.songs.iter().position(|song|song.id==data::RANDOM_ID)else{return;};
+        let branch_counts=[[277,281,285,275,286,281],[603,607,595,624,603,601],[734,711,742,773,723,745]];
+        let auto=self.lib.auto;
+        self.lib.auto=true;
+        self.select_song(id);self.finish_transition(Songs).await;
+        self.tap(1104.,250.).await;
+        self.expect(Songs);
+        self.swipe(vec2(1132.,400.),vec2(1132.,155.)).await;
+        self.expect(Songs);
+        self.select_song(id);self.finish_transition(Songs).await;
+        for d in 0..3{
+            self.tap([727.,818.,912.][d],680.).await;
+            assert_eq!(self.lib.diff,d);
+            self.tap(1507.,779.).await;
+            assert_eq!(self.stage.branch,None);
+            assert_eq!(self.stage.track,self.db.songs[id].track(d));
+            self.wait_for_play().await;self.complete_auto().await;
+            assert_eq!(self.stage.results[0].total,[275,568,732][d]);
+            self.tap(1540.,849.).await;self.finish_transition(Songs).await;
+            for (i,x) in [859.,947.,1035.,1131.,1235.,1344.].iter().enumerate(){
+                self.tap(*x,401.).await;
+                self.expect(Ready);
+                assert_eq!(self.stage.branch,Some(i));
+                assert_eq!(self.stage.current,(id,d));
+                assert_eq!(self.stage.track,self.db.songs[id].variants[i].audio);
+                self.wait_for_play().await;self.complete_auto().await;
+                assert_eq!(self.stage.results[0].total,branch_counts[d][i]);
+                self.tap(1540.,849.).await;self.finish_transition(Songs).await;
+            }
+        }
+        let button=vec2(601.,44.);
+        self.pointer_frame(button,true,true,false,1.).await;
+        self.pointer_frame(button,true,false,false,1.25).await;
+        self.expect(Songs);
+        self.pointer_frame(button,true,false,false,1.82).await;
+        self.expect(Ready);
+        let branch=self.stage.branch.expect("long press should draw a branch");
+        assert!(branch<6);
+        self.pointer_frame(button,false,false,true,0.05).await;
+        assert_eq!(self.lib.song,id);
+        self.wait_for_play().await;self.complete_auto().await;
+        assert_eq!(self.stage.results[0].total,branch_counts[2][branch]);
+        clear_background(BLACK);begin_pointer(motion::idle_position(),false,false,false);
+        self.page_time=2.;self.draw();screenshot("random-branch");next_frame().await;
+        self.tap(58.,55.).await;
+        assert_eq!(self.stage.branch,Some(branch));
+        assert_eq!(self.stage.track,self.db.songs[id].variants[branch].audio);
+        self.wait_for_play().await;self.complete_auto().await;
+        self.tap(1540.,849.).await;self.finish_transition(Songs).await;
+        self.tap(601.,52.).await;assert!(self.lib.shuffling());
+        self.tap(718.,52.).await;self.finish_transition(Settings).await;
+        self.tap(58.,55.).await;self.finish_transition(Songs).await;
+        assert!(self.lib.centered()&&!self.lib.shuffling());
+        self.lib.auto=auto;
+        log("PASS Random / 3 regular and 18 letter branches / matched audio and notes / long press / retry / shuffle interruption");
     }
 
     async fn check_area_editor(&mut self){
@@ -579,6 +704,11 @@ impl App{
             log("ALL UI CHECKS PASSED");return;
         }
         self.check_nav().await;
+        self.check_interrupted_song_scroll().await;
+        self.check_search().await;
+        self.check_random_branches().await;
+        self.check_picker().await;
+        log("PASS file picker / folders / multi-selection / cancel / file kinds");
         self.check_settings().await;
         self.check_play().await;
         self.check_course().await;

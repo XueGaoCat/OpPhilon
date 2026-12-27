@@ -7,6 +7,7 @@ mod results;
 #[derive(Default)]
 pub struct Stage {
     pub current:(usize,usize),
+    pub branch:Option<usize>,
     pub course:Vec<(usize,usize)>,
     pub results:Vec<Stats>,
     pub event:Option<u8>,
@@ -35,6 +36,11 @@ impl Stage{
 }
 impl App{
     pub fn begin_selection(&mut self){
+        self.begin_branch(None);
+    }
+    pub(super) fn begin_branch(&mut self,branch:Option<usize>){
+        if let Some(letter)=branch&&
+            (self.lib.challenge||self.db.songs[self.lib.song].branch(self.lib.diff,letter).is_none()){return;}
         if self.lib.challenge&&self.lib.picks.len()!=3{return;}
         if !self.lib.challenge && self.rehearsal.is_some(){
             self.event_return=Songs;
@@ -46,7 +52,7 @@ impl App{
                 _=>{}
             }
         }
-        self.stage=Stage{auto:self.lib.auto,..Default::default()};
+        self.stage=Stage{auto:self.lib.auto,branch,..Default::default()};
         if self.lib.challenge{
             self.stage.course=self.lib.picks.clone();
             self.sound("课题组开始游戏音效");
@@ -74,20 +80,16 @@ impl App{
         self.intro_tip=rand::gen_range(0,self.db.tips.len());
         let (i,d)=self.stage.current;
         let s=&self.db.songs[i];
-        let mut path=s.charts[d].path.clone();
-        let is_phira=matches!(s.charts[d].source.as_str(),"Phira"|data::CUSTOM);
-        let (offset,speed_170)=(s.charts[d].offset,s.charts[d].speed_170);
-        self.stage.track=s.track(d).into();
-        let mut chart_aspect=s.charts[d].aspect_ratio;
-        let mut force_aspect=s.charts[d].force_aspect_ratio;
-        if !s.variants.is_empty(){
-            let choice=rand::gen_range(0,s.variants.len()+1);
-            if let Some(v)=s.variants.get(choice) && let Some(c)=v.charts.get(d){
-                path.clone_from(&c.path);self.stage.track.clone_from(&v.audio);
-                chart_aspect=c.aspect_ratio;
-                force_aspect=c.force_aspect_ratio;
-            }
-        }
+        // Resolve both files from the same branch. Retry keeps the draw,
+        // ordinary Play and course mode always use the regular chart.
+        let (chart,track)=self.stage.branch.and_then(|letter|s.branch(d,letter))
+            .unwrap_or_else(||(&s.charts[d],s.track(d)));
+        let path=chart.path.clone();
+        let is_phira=matches!(chart.source.as_str(),"Phira"|data::CUSTOM);
+        let (offset,speed_170)=(chart.offset,chart.speed_170);
+        self.stage.track=track.into();
+        let chart_aspect=chart.aspect_ratio;
+        let force_aspect=chart.force_aspect_ratio;
         self.stage.best=self.cfg.best(s,d);
         self.stage.save_failed=false;
         self.stage.detail=false;
@@ -146,7 +148,7 @@ impl App{
         }
         if self.cfg.show_info {
             for (caption,value,left,y,delay) in [
-                ("Chart",c.charter.as_str(),205.,469.,0.69),
+                ("Chart",if self.stage.branch.is_some(){"Random()"}else{c.charter.as_str()},205.,469.,0.69),
                 ("Illustration",s.illustrator.as_str(),182.,540.,0.945)
             ]{
                 let alpha=smooth(t-delay);

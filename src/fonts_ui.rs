@@ -1,7 +1,6 @@
 //! Font management uses its own preview atlas until Apply is pressed.
 use super::*;
 use crate::typeface::{self,Family};
-use file_picker::Picker;
 use motion::Scroll;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError}};
 
@@ -15,7 +14,6 @@ pub(super) struct FontMenu {
     selected:usize,
     preview:Option<ui::fonts::Fonts>,
     scroll:Scroll,
-    picker:Picker,
     pending:Option<Receiver<Result<String,String>>>,
     message:String,
     confirm:bool,
@@ -143,10 +141,6 @@ impl App {
         let song=&self.db.songs[self.lib.song];
         menu_bg(song.backdrop(self.lib.diff),0.55,self.grid_time(),0.76);
         let f=&mut self.fonts;
-        if f.picker.active() {
-            if let Some(path)=f.picker.show("选择要导入的字体"){f.import(path);}
-            return;
-        }
         let busy=f.pending.is_some();
         let interactive=!busy&&!f.confirm;
         let header=Plate::top(202.,top()+8.33,412.,93.33);
@@ -176,7 +170,7 @@ impl App {
         }else if current&&f.selected>=2{
             middle("如需删除，请先切换到其他字体。",689.,784.,22.,610.,a(WHITE,0.8));
         }
-        let hint=if crate::mobile::available(){"将字体放入应用目录下的 Fonts 文件夹，再点「导入字体」"}
+        let hint=if crate::mobile::available(){"点「导入字体」选择文件，或预先放入 OpPhilon/Fonts/"}
             else{"拖入字体或点击「导入字体」    ·    TTF / OTF / TTC / OTC / ZIP"};
         middle(hint,747.,bottom()-40.,21.,1200.,a(WHITE,0.79));
 
@@ -204,10 +198,7 @@ impl App {
         if let Some(path)=macroquad::input::get_dropped_files().into_iter().find_map(|item|item.path) {
             f.import(path);
         }else if import.clicked() {
-            match f.picker.open("导入字体",&["ttf","otf","ttc","otc","zip"],typeface::mobile_files,
-                                "请将字体放入应用的 Fonts 文件夹后重试。"){
-                Ok(Some(file))=>f.import(file),Ok(None)=>{},Err(msg)=>f.message=msg,
-            }
+            self.picker.open(file_picker::Kind::Fonts);
         }else if can_remove&&remove.clicked(){
             f.confirm=true;
         }else if enabled && (apply.clicked()||key(KeyCode::Enter)) && let Some(preview)=&f.preview {

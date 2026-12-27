@@ -22,7 +22,9 @@ mod fonts_ui;
 #[path = "safe_area.rs"]
 mod safe_area;
 #[path = "file_picker.rs"]
-mod file_picker;
+pub(crate) mod file_picker;
+#[path = "search.rs"]
+mod search;
 #[path = "custom.rs"]
 mod custom;
 #[path = "stage.rs"]
@@ -64,6 +66,7 @@ struct App {
     fonts:fonts_ui::FontMenu,
     area:safe_area::Editor,
     imports:custom::Imports,
+    picker:file_picker::Picker,
     caps:caps::Caps,
     stage:Stage,
     saturn:saturn::Saturn,
@@ -114,7 +117,7 @@ impl App {
             toast:font_error.map(|e|format!("已切回 Noto Sans SC。{e}"))
                 .or_else(||skin_error.map(|e|format!("已切回默认材质。{e}")))
                 .map(|text|(text,get_time()+10.)),skins:Default::default(),settings:Settings::default(),caps:caps::Caps::default(),stage:Stage::default(),saturn:saturn::Saturn::default(),
-            fonts:Default::default(),area:Default::default(),imports:Default::default(),
+            fonts:Default::default(),area:Default::default(),imports:Default::default(),picker:Default::default(),
             credits_pos:-1.,hold:0.,video:None,intro_tip,quit:false,gallery,full:false,return_to:Chapters,loading_to:Chapters,
             story_tools:false,id_until:0.,loading_image:0,rehearsal:None,temporary,event_return:Replay,wipe:None,packs:vec![]}
     }
@@ -134,13 +137,10 @@ impl App {
     }
     fn notice(&mut self,s:impl Into<String>){self.toast=Some((s.into(),get_time()+3.));}
     fn choose_packs(&mut self){
-        if Path::new("src/app.rs").is_file() && Path::new("Cargo.toml").is_file(){
+        if !cfg!(feature="public") && Path::new("src/app.rs").is_file() && Path::new("Cargo.toml").is_file(){
             self.notice("开发版直接使用本地素材。请在 Public 版中导入分包。");return;
         }
-        self.packs=crate::assets_pack::pick_packs();
-        if self.packs.is_empty() && cfg!(any(target_os="android",target_os="ios")){
-            self.notice("请将 Base 或章节 ZIP 放入 OpPhilon 目录或其中的 Packs、AssetsPacks 文件夹。");
-        }
+        self.picker.open(file_picker::Kind::Packs);
     }
     fn sound(&self,name:&str){self.audio.fx(name,self.cfg.effects);}
     // The wave crosses scene changes continuously. Snapshot mode fixes its phase.
@@ -177,6 +177,7 @@ impl App {
         match to {
             Splash(n)=>self.audio.bgm(match n {2=>"TouchToStart0",3=>"NewSplashSceneBGM",_=>"SplashScene4BGM"}),
             Chapters=>{
+                self.lib.search.clear();
                 self.audio.bgm("ChapterSelect0");self.lib.challenge=false;self.lib.picks.clear();self.lib.detail=false;
                 self.lib.refresh_stats(&self.db,&self.cfg);
                 self.lib.banner=None;
@@ -186,7 +187,12 @@ impl App {
                 let all=&self.db.chapters[0].members;
                 self.loading_image=if all.is_empty(){self.db.find("Introduction")}else{all[rand::gen_range(0,all.len())]};
             }
-            Songs=>{ self.lib.last_move=get_time()-0.24;self.lib.preview=None;self.lib.detail=false; },
+            Songs=>{
+                // The previous gesture and its velocity belong to the old
+                // screen. Reopen on the song that was actually selected.
+                self.lib.settle(&self.db);
+                self.lib.last_move=get_time()-0.24;self.lib.preview=None;self.lib.detail=false;
+            },
             Settings=>{
                 self.settings.calibrate=self.settings.tab==0;
                 self.settings.calibration_marks.clear();
@@ -256,6 +262,7 @@ impl App {
     }
     fn draw(&mut self){
         self.poll_install();
+        if self.import_overlay(){return;}
         if self.local_import(){return;}
         let t=self.page_time;
         let drawn=self.scene;
@@ -442,9 +449,16 @@ async fn run_app(){
     // assets/catalog.json keeps using its tree; otherwise the working
     // directory becomes the writable data root and an AssetsPack is imported
     // before the normal game starts.
-    let runtime=match crate::assets_pack::prepare(){
-        Ok(runtime)=>runtime,
-        Err(e)=>{eprintln!("{e}");return;}
+    let runtime=loop{
+        match crate::assets_pack::prepare(){
+            Ok(runtime)=>break runtime,
+            Err(e)=>{
+                eprintln!("{e}");
+                #[cfg(any(target_os="android",target_os="ios"))]
+                if crate::assets_pack::retry_storage(&e).await{continue;}
+                return;
+            }
+        }
     };
     if smoke{check::begin_log();}
     if runtime.needs_pack {

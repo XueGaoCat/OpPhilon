@@ -84,7 +84,7 @@ impl App {
         let y=CARD_TOP+46.*(1.-ease(self.page_time*3.3));
         let mut selected=None;
         let mut online=false;
-        let mut import=key(KeyCode::I)&&current.image==data::CUSTOM;
+        let mut import=key(KeyCode::I)&&current.image==data::CUSTOM||search::ctrl()&&key(KeyCode::O);
         let mut tutorial=false;
         let mut play=key(KeyCode::Enter)||key(KeyCode::Space);
         let mut challenge=key(KeyCode::Tab);
@@ -163,7 +163,7 @@ impl App {
                     let title=if custom{"已导入"}else{"已下载"};
                     offline.caption(&format!("{title}   {}",item.members.len()),27.,bright);
                     if custom && item.members.is_empty(){
-                        let hint=if crate::mobile::available(){"请将谱面放入 OpPhilon/Charts/"}else{"拖入文件，或按 I 选择谱面"};
+                        let hint=if crate::mobile::available(){"点「导入谱面」选择本地文件"}else{"拖入文件，或按 I 选择谱面"};
                         fit(hint,p.left(bottom)+53.,bottom-75.,22.,367.,bright);
                         fit("PEZ  /  ZIP  /  PEC  /  JSON",p.left(bottom)+44.,bottom-40.,18.,360.,a(WHITE,0.72*amount));
                     }else{draw_counts(counts,p.left(bottom)+65.,bottom-55.,amount);}

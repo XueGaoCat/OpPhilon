@@ -3,6 +3,8 @@ use super::*;
 use motion::{Axis,Deck,Scroll,LIST_STEP};
 #[path = "library/selector.rs"]
 mod selector;
+#[path = "library/random.rs"]
+mod random;
 pub use selector::{rank,draw_selection,draw_art,cover_panel};
 
 #[derive(Default)]
@@ -12,12 +14,24 @@ pub struct Library{
     pub last_move:f64,pub preview:Option<(usize,usize)>,pub detail:bool,
     pub deck:Deck,pub banner:Option<&'static str>,pub counts:Vec<[usize;4]>,
     pub order:usize,pub reverse:bool,
+    pub(super) search:search::Search,
     pub(super) list:Vec<usize>,scroll:Scroll,tracking:Option<Axis>,
     destination:Option<usize>,badge:Scroll, previous_diff:Option<usize>,
     diff_count:Scroll,
+    shuffle:Option<random::Travel>,
+    random_hold:Option<(f32,bool)>,
 }
 pub(crate) const STANDARD:[&str;4]=["EZ","HD","IN","AT"];
 pub(crate) fn standard(d:&str)->bool{STANDARD.contains(&d)}
+
+fn matches_song(song:&data::Song,terms:&[&str])->bool{
+    let mut fields=vec![song.title.as_str(),&song.composer,&song.id,&song.illustrator,&song.chapter_label];
+    for chart in &song.charts{
+        fields.extend([chart.charter.as_str(),&chart.difficulty,chart.short_name(),chart.key_name()]);
+    }
+    let text=fields.join(" ").to_lowercase();
+    terms.iter().all(|term|text.contains(term))
+}
 pub fn counts(db:&Data,cfg:&Profile,ids:&[usize],diff:Option<&str>)->[usize;4]{
     let mut count=[0;4];
     for &i in ids{
@@ -59,7 +73,10 @@ impl Library{
     }
     pub fn sort(&mut self,db:&Data,cfg:&Profile){
         self.list=db.chapters[self.chapter].members.clone();
-        if self.list.is_empty(){return;}
+        let query=self.search.text.to_lowercase();
+        let terms=query.split_whitespace().collect::<Vec<_>>();
+        if !terms.is_empty(){self.list.retain(|&i|matches_song(&db.songs[i],&terms));}
+        if self.list.is_empty(){self.settle(db);return;}
         let community=db.chapters[self.chapter].community();
         let difficulty=&db.songs[self.song].charts[self.diff].difficulty;
         if self.order!=0{
@@ -82,7 +99,9 @@ impl Library{
         if !self.list.contains(&self.song){self.change(db,self.list[0]);}
         self.settle(db);
     }
-    fn settle(&mut self,db:&Data){
+    pub(super) fn settle(&mut self,db:&Data){
+        self.shuffle=None;
+        self.random_hold=None;
         self.scroll.teleport(self.cursor() as f32*LIST_STEP);
         self.destination=None;self.tracking=None;
         self.badge.teleport(self.diff as f32);
@@ -102,8 +121,14 @@ impl Library{
         self.detail=false;
     }
     fn cursor(&self)->usize{self.list.iter().position(|&i|self.song==i).unwrap_or(0)}
+    pub(super) fn centered(&self)->bool{
+        self.shuffle.is_none()&&self.tracking.is_none()&&!self.scroll.moving()&&self.destination.is_none()
+            &&(self.scroll.pos-self.cursor() as f32*LIST_STEP).abs()<0.01
+    }
     fn max_pos(&self)->f32{self.list.len().saturating_sub(1) as f32*LIST_STEP}
     fn select(&mut self,db:&Data,index:usize){
+        if self.list.is_empty(){return;}
+        if self.shuffle.is_some(){self.settle(db);}
         let index=index.min(self.list.len()-1);
         self.change(db,self.list[index]);
         self.tracking=None;
@@ -112,14 +137,26 @@ impl Library{
         self.scroll.to(target);self.destination=Some(index);
     }
     fn advance(&mut self,db:&Data,n:i32){
-        if n==0{return;}
+        if n==0||self.list.is_empty(){return;}
         let index=(self.cursor() as i32+n).clamp(0,self.list.len() as i32-1);
         self.select(db,index as usize);
     }
     fn update_drag(&mut self,db:&Data,dt:f32){
         let limit=self.max_pos();
-        if pressed() && !self.detail{
-            self.tracking=Axis::from_point(pointer_start());
+        if self.shuffle.is_some(){
+            if pressed()||mouse_wheel().1!=0.{self.settle(db);}
+            else{
+                self.tick_shuffle(db,dt);
+                self.diff_count.tick(dt);
+                return;
+            }
+        }
+        if pressed(){
+            // A second touch (e.g. Settings) can replace the captured finger
+            // before its release. Never orphan a Scroll in tracking mode.
+            let axis=if self.detail{None}else{Axis::from_point(pointer_start())};
+            if self.scroll.tracking||axis.is_none()&&self.scroll.moving(){self.settle(db);}
+            self.tracking=axis;
             if self.tracking.is_some(){self.scroll.start();self.destination=None;}
         }
         if let Some(axis)=self.tracking {
@@ -158,6 +195,7 @@ impl App{
         }
         if course && chapter.members.len()<3{self.notice("课题模式需要至少三首曲目，请先安装章节包。");return;}
         self.lib.challenge=course;self.lib.picks.clear();
+        self.lib.search.clear();
         self.lib.chapter=index;
         self.lib.sort(&self.db,&self.cfg);
         if self.story_tools&&!course {
@@ -185,7 +223,7 @@ impl App{
     }
     fn preview(&mut self){
         let (id,d)=(self.lib.song,self.lib.diff);
-        if self.lib.preview!=Some((id,d)) && get_time()-self.lib.last_move>0.16 && !self.lib.scroll.tracking {
+        if self.lib.preview!=Some((id,d)) && get_time()-self.lib.last_move>0.16 && !self.lib.scroll.tracking && self.lib.shuffle.is_none() {
             let s=&self.db.songs[id];
             let previous=self.lib.preview;
             self.lib.preview=Some((id,d));
@@ -197,6 +235,7 @@ impl App{
         }
     }
     fn selection_input(&mut self){
+        if self.lib.list.is_empty(){return;}
         let before_song=self.lib.song;
         self.lib.update_drag(&self.db,get_frame_time());
         let delta=if key(KeyCode::PageUp){-8}else if key(KeyCode::PageDown){8}
@@ -204,7 +243,7 @@ impl App{
         if key(KeyCode::Home){self.lib.select(&self.db,0);}
         else if key(KeyCode::End){self.lib.select(&self.db,self.lib.list.len()-1);}
         else {self.lib.advance(&self.db,delta);}
-        if self.lib.song!=before_song {self.sound("Tap5");}
+        if self.lib.song!=before_song && self.lib.shuffle.is_none(){self.sound("Tap5");}
         let s=&self.db.songs[self.lib.song];
         let shift=key(KeyCode::Right) as i32-key(KeyCode::Left) as i32;
         let mut diff=(self.lib.diff as i32+shift).rem_euclid(s.charts.len() as i32) as usize;
@@ -214,14 +253,15 @@ impl App{
         if diff!=self.lib.diff{self.change_diff(diff);}
         if key(KeyCode::M)&&!self.lib.challenge{self.cfg.mirror=!self.cfg.mirror;}
         if key(KeyCode::A){self.lib.auto=!self.lib.auto;}
-        if key(KeyCode::R){self.random();}
-        if key(KeyCode::I){
-            self.lib.detail=!self.lib.detail;
-            self.sound(if self.lib.detail{"songInfoShow"}else{"songInfoHide"});
-        }
+        if key(KeyCode::I)&&self.db.chapters[self.lib.chapter].image!=data::CUSTOM{self.toggle_detail();}
+    }
+    fn toggle_detail(&mut self){
+        self.lib.detail=!self.lib.detail;
+        self.sound(if self.lib.detail{"songInfoShow"}else{"songInfoHide"});
     }
     fn change_diff(&mut self,d:usize){
         if d==self.lib.diff{return;}
+        if self.lib.shuffle.is_some(){self.lib.settle(&self.db);}
         let song=&self.db.songs[self.lib.song];
         let old=self.lib.diff;
         let old_pos=self.lib.badge.pos;
@@ -236,13 +276,6 @@ impl App{
         }
         self.lib.badge.to_after(d as f32,0.01,10.);
         self.sound("Tap1");
-    }
-    fn random(&mut self){
-        let n=self.lib.list.len();if n<2{return;}
-        let cursor=self.lib.cursor();
-        let next=(cursor+rand::gen_range(1,n))%n;
-        self.lib.select(&self.db,next);
-        self.sound("Tap5");
     }
     fn add_pick(&mut self){
         if self.lib.add(){self.sound(if self.lib.picks.len()==3{"课题组合成功音效"}else{"Tap1"});}

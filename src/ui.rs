@@ -227,7 +227,7 @@ pub fn clicked(x:f32,y:f32,w:f32,h:f32)->bool {
 }
 pub fn hit()->bool {let b=bounds();clicked(b.x,b.y,b.w,b.h)||key(KeyCode::Enter)||key(KeyCode::Space)}
 pub fn key(k:KeyCode)->bool {is_key_pressed(k)}
-pub fn escape()->bool{key(KeyCode::Escape)||is_mouse_button_pressed(MouseButton::Right)}
+pub fn escape()->bool{key(KeyCode::Escape)||cfg!(target_os="android")&&key(KeyCode::Back)||is_mouse_button_pressed(MouseButton::Right)}
 pub fn step()->i32{
     let wheel=mouse_wheel();
     if key(KeyCode::Up)||key(KeyCode::Left)||wheel.1>0.||wheel.0<0.{-1}
