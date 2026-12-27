@@ -21,6 +21,7 @@ pub struct Stage {
     pub detail:bool,
     pub buffer:Option<RenderTarget>,
     pub frozen:Option<Texture2D>,
+    pub(crate) chart_fx:Option<crate::play::effects::ChartFxRenderer>,
     pub(crate) load:Option<Receiver<Result<Play,String>>>,
     pub(crate) track:String, pub(crate) last_tap:f64,
 }
@@ -77,21 +78,26 @@ impl App{
         let is_phira=matches!(s.charts[d].source.as_str(),"Phira"|data::CUSTOM);
         let (offset,speed_170)=(s.charts[d].offset,s.charts[d].speed_170);
         self.stage.track=s.track(d).into();
+        let mut chart_aspect=s.charts[d].aspect_ratio;
+        let mut force_aspect=s.charts[d].force_aspect_ratio;
         if !s.variants.is_empty(){
             let choice=rand::gen_range(0,s.variants.len()+1);
             if let Some(v)=s.variants.get(choice) && let Some(c)=v.charts.get(d){
                 path.clone_from(&c.path);self.stage.track.clone_from(&v.audio);
+                chart_aspect=c.aspect_ratio;
+                force_aspect=c.force_aspect_ratio;
             }
         }
         self.stage.best=self.cfg.best(s,d);
         self.stage.save_failed=false;
         self.stage.detail=false;
         self.stage.play=None;self.stage.time=0.;self.stage.last_tap=-1.;
+        self.stage.chart_fx=None;
         let (tx,rx)=mpsc::channel();
         self.stage.load=Some(rx);
         let mirror=self.cfg.mirror && !self.stage.tutorial && !self.stage.course();
         std::thread::spawn(move||{
-            let result=Play::load_file(&path,offset,speed_170).map(|mut play|{play.set_community(is_phira);play.set_mirror(mirror);play});
+            let result=Play::load_file(&path,offset,speed_170).map(|mut play|{play.set_community(is_phira);play.set_mirror(mirror);play.set_chart_aspect(chart_aspect,force_aspect);play});
             let _=tx.send(result);
         });
     }
@@ -168,7 +174,10 @@ impl App{
             if let Some(loaded)=result {
                 self.stage.load=None;
                 match loaded {
-                    Ok(play)=>{self.stage.play=Some(play); Play::preload(); if self.cfg.fx{self.cfg.hit_style.preload();}}
+                    Ok(play)=>{
+                        self.stage.chart_fx=Some(crate::play::effects::ChartFxRenderer::new(play.chart_effects()));
+                        self.stage.play=Some(play); Play::preload(); if self.cfg.fx{self.cfg.hit_style.preload();}
+                    }
                     Err(e)=>{self.leave_stage();self.notice(e);return;}
                 }
             }
@@ -248,11 +257,20 @@ impl App{
         // overlay would also reduce the alpha of the low-resolution target.
         image(s.backdrop(d),art.x,art.y,art.w,art.h,Color::new(brightness,brightness,brightness,1.));
         play.set_visual_options(self.cfg.highlight,self.cfg.fc_indicator);
-        play.draw_with_effects(time,self.cfg.scale,self.cfg.fx.then_some(self.cfg.hit_style));
+        let viewport=play.chart_viewport();
+        let note_scale=self.cfg.scale;
+        let hit_fx=self.cfg.fx.then_some(self.cfg.hit_style);
+        if self.cfg.low_res {
+            play.draw_with_effects(time,note_scale,hit_fx);
+        } else {
+            crate::ui::clip_rect(viewport,||play.draw_with_effects(time,note_scale,hit_fx));
+        }
         if self.cfg.low_res && let Some(rt)=self.stage.buffer.as_ref(){
             set_camera(&camera());
             draw_texture_ex(&rt.texture,b.x,b.y,WHITE,DrawTextureParams{dest_size:Some(vec2(b.w,b.h)),..Default::default()});
         }
+        let fx_time=play.effect_time(time);
+        if let Some(fx)=self.stage.chart_fx.as_mut(){fx.apply(fx_time,false);}
         let stat=play.stats();
         let progress=(self.stage.time/self.stage.length.max(0.01)).clamp(0.,1.);
         let (left,right_edge,top,bottom,cx)=(b.x,b.right(),b.y,b.bottom(),b.center().x);
@@ -273,6 +291,7 @@ impl App{
         play.hud(time,"level",vec2(right_edge-56.,bottom-45.),|c|right(&s.charts[d].name(),right_edge-56.,bottom-45.,30.,c));
         if self.stage.course.len()==3{label(&format!("0{} / 03",self.stage.results.len()+1),left+150.,top+69.,25.,WHITE);}
         if self.stage.tutorial{tutorial_text(time);}
+        if let Some(fx)=self.stage.chart_fx.as_mut(){fx.apply(fx_time,true);}
         // The noise field is the topmost screen layer: it refracts the chart,
         // effects and HUD already drawn this frame. Pause/countdown controls
         // are added afterwards so they are never captured by it.

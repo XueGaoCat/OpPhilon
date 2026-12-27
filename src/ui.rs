@@ -107,6 +107,19 @@ fn fill_bounds()->Rect{fill_bounds_for(screen_width(),screen_height())}
 /// judge-line offsets—keep the same screen ratio. Chart content outside the
 /// old 16:9 area is still drawn; only its vertical mapping is adjusted here.
 fn chart_scale_for(b:Rect)->Vec2{vec2(1.,(b.h/H).max(1.))}
+/// Phira's chart aspect rule: devices wider than the chart keep its native
+/// aspect (letterboxed around the centred chart area), while narrower devices
+/// stretch the chart to fill. `force` always keeps the native aspect instead
+/// of stretching. The returned scale maps the chart's 1600x900 data space into
+/// the visible chart area inside `b`.
+pub fn chart_scale_for_aspect(b:Rect,aspect:f32,force:bool)->Vec2{
+    let base=W/H;
+    let aspect=if aspect.is_finite()&&aspect>0.05{aspect.clamp(0.1,10.)}else{base};
+    let device=(b.w.max(1.)/b.h.max(1.)).max(1e-6);
+    let effective=if force{aspect}else{aspect.min(device)};
+    let (width,height)=if device>=effective{(b.h*effective,b.h)}else{(b.w,b.w/effective)};
+    vec2(width/W,height/H)
+}
 pub fn chart_scale()->Vec2{chart_scale_for(bounds())}
 #[cfg(test)]
 thread_local!{
@@ -465,5 +478,19 @@ mod tests{
         assert_eq!(chart_scale_for(wide),vec2(1.,1.));
         let standard=fill_bounds_for(1280.,720.);
         assert_eq!(chart_scale_for(standard),vec2(1.,1.));
+    }
+    #[test]
+    fn phira_chart_aspect_follows_min_and_force_rules(){
+        let wide=fill_bounds_for(1280.,720.);
+        // A 4:3 chart on a 16:9 device keeps 4:3 horizontally centred.
+        let narrow=chart_scale_for_aspect(wide,4./3.,false);
+        assert!((narrow.x-0.75).abs()<1e-5 && (narrow.y-1.).abs()<1e-5,"{narrow:?}");
+        let tall=fill_bounds_for(1024.,768.);
+        // A 16:9 chart on a 4:3 device stretches to fill the taller screen.
+        let stretched=chart_scale_for_aspect(tall,16./9.,false);
+        assert!((stretched.x-1.).abs()<1e-5 && (stretched.y-4./3.).abs()<1e-5,"{stretched:?}");
+        // forceAspectRatio keeps 16:9 even inside the tall device.
+        let forced=chart_scale_for_aspect(tall,16./9.,true);
+        assert!((forced.x-1.).abs()<1e-5 && (forced.y-1.).abs()<1e-5,"{forced:?}");
     }
 }

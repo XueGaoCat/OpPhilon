@@ -301,11 +301,13 @@ impl App{
         for &(i,d) in if course {self.lib.picks.as_slice()}else{&self.lib.picks[..1]} {
             let chart=&self.db.songs[i].charts[d];
             let Ok(mut p)=Play::load_file(&chart.path,0.,false) else{self.notice("预览谱面不可用");return;};
+            p.set_chart_aspect(chart.aspect_ratio,chart.force_aspect_ratio);
             let full=index==9||index==13;
             self.stage.length=p.end_time();
             self.stage.time=if full {p.end_time()}else if self.gallery{30.5}else{0.};
             p.update(self.stage.time,true);
             if full {self.stage.results.push(p.stats());}
+            self.stage.chart_fx=Some(crate::play::effects::ChartFxRenderer::new(p.chart_effects()));
             self.stage.play=Some(p);
         }
         self.go(match index {8=>CourseStart,9=>CourseEnd,12=>Game,13=>Results,_=>Pause});
@@ -472,8 +474,11 @@ impl App{
             self.snap(name,t).await;
         }
         if let Some(i)=self.db.songs.iter().position(|s|s.id=="SP.Christmas.0"){
-            let play=Play::load_file(&self.db.songs[i].charts[0].path,0.,false).unwrap();
-            self.stage=Stage{auto:true,current:(i,0),length:play.end_time(),play:Some(play),..Default::default()};
+            let mut play=Play::load_file(&self.db.songs[i].charts[0].path,0.,false).unwrap();
+            let chart=&self.db.songs[i].charts[0];
+            play.set_chart_aspect(chart.aspect_ratio,chart.force_aspect_ratio);
+            let chart_fx=Some(crate::play::effects::ChartFxRenderer::new(play.chart_effects()));
+            self.stage=Stage{auto:true,current:(i,0),length:play.end_time(),play:Some(play),chart_fx,..Default::default()};
             self.go(Game);
             // Christmas has a -25 ms chart offset on the audio clock.
             for (label,t) in [("christmas-approach",9.24),("christmas-close",9.49),

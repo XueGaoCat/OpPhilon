@@ -11,6 +11,7 @@ use chart::{Line, Pose};
 use input::{Contact, GOOD, Inputs, PERFECT};
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
+pub(crate) mod effects;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, Debug)]
 pub struct Stats {
@@ -135,6 +136,9 @@ pub struct Play {
     noise: noise::Field,
     mirror: bool,
     community: bool,
+    chart_aspect: f32,
+    force_aspect: bool,
+    chart_fx: effects::ChartEffects,
     line_order: Vec<usize>,
     highlight:bool,
     fc_indicator:bool,
@@ -183,6 +187,9 @@ impl Play {
         Ok(Self {
             mirror: false,
             community: false,
+            chart_aspect: crate::data::default_aspect_ratio(),
+            force_aspect: false,
+            chart_fx: effects::ChartEffects::default(),
             line_order,
             noise,
             highlight:true,
@@ -211,7 +218,12 @@ impl Play {
             }
             None=>None,
         };
-        Self::with_blocks(&bytes,block.as_ref().map(|(data,file)|(data.as_slice(),file.as_str())),package_offset,speed_170)
+        Self::with_blocks(&bytes,block.as_ref().map(|(data,file)|(data.as_slice(),file.as_str())),package_offset,speed_170).map(|mut play|{
+            if let Some(dir)=std::path::Path::new(path).parent(){
+                play.chart_fx=effects::load_for(dir);
+            }
+            play
+        })
     }
 
     pub fn stats(&self) -> Stats {
@@ -225,6 +237,26 @@ impl Play {
 
     pub fn set_community(&mut self,enabled:bool){
         self.community=enabled;
+    }
+
+    /// Phira's `aspectRatio`/`forceAspectRatio` (16:9 when absent).
+    pub fn set_chart_aspect(&mut self,aspect:f32,force:bool){
+        self.chart_aspect=if aspect.is_finite(){aspect.clamp(0.1,10.)}else{crate::data::default_aspect_ratio()};
+        self.force_aspect=force;
+    }
+    pub(crate) fn chart_effects(&self)->&effects::ChartEffects{&self.chart_fx}
+    pub(crate) fn effect_time(&self,time:f32)->f32{time-self.offset}
+    fn chart_scale(&self)->Vec2{
+        crate::ui::chart_scale_for_aspect(crate::ui::bounds(),self.chart_aspect,self.force_aspect)
+    }
+    /// Visible chart area before the full-screen backdrop/HUD. Phira letterboxes
+    /// this area when the device is wider than the chart's aspectRatio.
+    pub(crate) fn chart_viewport(&self)->Rect{
+        let b=crate::ui::bounds();
+        let scale=self.chart_scale();
+        let width=crate::ui::W*scale.x;
+        let height=crate::ui::H*scale.y;
+        Rect::new(b.center().x-width*0.5,b.center().y-height*0.5,width,height)
     }
 
     pub fn end_time(&self) -> f32 {
@@ -273,7 +305,7 @@ impl Play {
         }
         // On screens taller than 16:9 the chart's normalized vertical space
         // fills the window instead of being squeezed into the 16:9 safe area.
-        let scale=crate::ui::chart_scale();
+        let scale=self.chart_scale();
         if (scale.x-1.).abs()>1e-6 || (scale.y-1.).abs()>1e-6 {
             for p in &mut out {
                 let normal=p.normal;
@@ -419,6 +451,23 @@ mod tests {
     const FIXTURE:&[u8]=br#"{"formatVersion":3,"offset":0.05,"judgeLineList":[{"bpm":60,
         "notesAbove":[{"type":1,"time":32,"positionX":2,"speed":1},{"type":3,"time":64,"holdTime":32,"positionX":0,"speed":1}],
         "notesBelow":[{"type":2,"time":96,"positionX":2,"speed":1},{"type":4,"time":128,"positionX":0,"speed":1}]}]}"#;
+
+    #[test]
+    fn phira_chart_aspect_letterboxes_the_chart_viewport(){
+        let mut p=Play::new(FIXTURE).unwrap();
+        crate::ui::set_test_canvas(Some(Rect{x:0.,y:0.,w:1600.,h:900.}));
+        p.set_chart_aspect(4./3.,false);
+        let view=p.chart_viewport();
+        assert!((view.x-200.).abs()<1e-4&&(view.y).abs()<1e-4&&(view.w-1200.).abs()<1e-4&&(view.h-900.).abs()<1e-4,"{view:?}");
+        crate::ui::set_test_canvas(Some(Rect{x:0.,y:-150.,w:1600.,h:1200.}));
+        p.set_chart_aspect(16./9.,false);
+        let view=p.chart_viewport();
+        assert!((view.x).abs()<1e-4&&(view.y+150.).abs()<1e-4&&(view.w-1600.).abs()<1e-4&&(view.h-1200.).abs()<1e-4,"{view:?}");
+        p.set_chart_aspect(16./9.,true);
+        let view=p.chart_viewport();
+        assert!((view.y).abs()<1e-4&&(view.h-900.).abs()<1e-4,"{view:?}");
+        crate::ui::set_test_canvas(Some(Rect{x:0.,y:0.,w:1600.,h:900.}));
+    }
 
     #[test]
     fn tall_chart_scales_scroll_normal_for_ipad_flow(){

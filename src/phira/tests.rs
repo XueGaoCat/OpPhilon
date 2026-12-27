@@ -25,7 +25,7 @@ fn lookup_accepts_names_ids_and_public_links(){
     for t in ["#0","0","#x","https://unrelated.example/chart/10","https://phira.moe/user/34"]{assert!(id(t).is_err());}
 }
 
-fn sample(info:&str)->Vec<u8>{
+fn sample_with(info:&str,extras:&[(&str,&[u8])])->Vec<u8>{
     let mut zip=ZipWriter::new(Cursor::new(Vec::new()));
     let mut add=|name:&str,b:&[u8]|{
         zip.start_file(name,SimpleFileOptions::default()).unwrap();
@@ -43,9 +43,38 @@ fn sample(info:&str)->Vec<u8>{
     add("pack/res/背景.jpg",&package::jpeg(&picture,32,16).unwrap());
     add("pack/ignore.json",b"bad");
     add("../escape.txt",b"ignored");
+    for (name,bytes) in extras{add(name,bytes);}
     zip.finish().unwrap().into_inner()
 }
+fn sample(info:&str)->Vec<u8>{sample_with(info,&[])}
 const INFO:&str="chart: res/test.pec\nillustration: res/背景.jpg\nmusic: res/audio.wav\npreviewStart: 0.12\npreviewEnd: 0.77\noffset: 0.025\n";
+#[test]
+fn loose_phira_package_keeps_extra_and_shader_files(){
+    let temp=TestRoot::new();
+    let depot=Depot::at(temp.0.join("local"));
+    let input=temp.0.join("input");
+    fs::create_dir_all(input.join("fx")).unwrap();
+    let extra=br#"{"bpm":120,"effects":[{"start":[0,0,1],"end":[1,0,1],"shader":"/fx/test.glsl"}]}"#;
+    let shader=b"void main(){gl_FragColor=vec4(1.0);}";
+    let mut zip=zip::ZipArchive::new(Cursor::new(sample_with(INFO,&[
+        ("pack/extra.json",extra),("pack/fx/test.glsl",shader)
+    ]))).unwrap();
+    for (src,dst) in [
+        ("pack/res/test.pec",input.join("demo.pec")),
+        ("pack/res/audio.wav",input.join("demo.wav")),
+        ("pack/extra.json",input.join("extra.json")),
+        ("pack/fx/test.glsl",input.join("fx/test.glsl")),
+    ]{
+        std::io::copy(&mut zip.by_name(src).unwrap(),&mut fs::File::create(dst).unwrap()).unwrap();
+    }
+    fs::write(input.join("info.txt"),"Name: Local FX\nSong: demo.wav\nLevel: SP Lv.?\n").unwrap();
+    let song=depot.import_chart(&input.join("demo.pec")).unwrap();
+    let chart=Path::new(&song.charts[0].path);
+    assert!(chart.parent().unwrap().join("extra.json").is_file());
+    let play=Play::load_file(&song.charts[0].path,0.,false).unwrap();
+    assert_eq!(play.chart_effects().effects.len(),1);
+}
+
 #[test]
 fn custom_archive_uses_metadata_and_survives_rename(){
     let temp=TestRoot::new();
@@ -72,6 +101,24 @@ fn custom_archive_uses_metadata_and_survives_rename(){
     assert_eq!(reopened[0].key(0),first.key(0));
     assert!(Play::load_file(&reopened[0].charts[0].path,0.,false).is_ok());
     assert!(!temp.0.join("escape.txt").exists());
+}
+
+#[test]
+fn phira_aspect_ratio_and_shader_effects_survive_import(){
+    let temp=TestRoot::new();
+    let depot=Depot::at(temp.0.join("charts"));
+    let yaml=format!("{INFO}name: FX\ncomposer: A\ncharter: B\naspectRatio: 1.3333333\nforceAspectRatio: true\n");
+    let extra=br#"{"bpm":120,"effects":[{"start":[0,0,1],"end":[1,0,1],"shader":"/fx/test.glsl"}]}"#;
+    let shader=b"void main(){gl_FragColor=vec4(1.0);}";
+    let data=sample_with(&yaml,&[("pack/extra.json",extra),("pack/fx/test.glsl",shader)]);
+    let installed=depot.receive(&entry(51),&data[..],None,|_|true).unwrap();
+    assert!((installed.charts[0].aspect_ratio-4./3.).abs()<1e-5);
+    assert!(installed.charts[0].force_aspect_ratio);
+    let dir=temp.0.join("charts/51");
+    assert!(dir.join("extra.json").is_file());
+    assert!(dir.join("fx/fx/test.glsl").is_file());
+    let play=Play::load_file(&installed.charts[0].path,0.,false).unwrap();
+    assert_eq!(play.chart_effects().effects.len(),1);
 }
 
 #[test]

@@ -40,7 +40,9 @@ impl Info {
             let file=zip.by_index_raw(index).map_err(|_|"谱面包目录损坏")?;
             key.push_str(&format!("{:08x}-{}.",file.crc32(),file.size()));
         }
-        key.push_str(&format!("{:08x}.{}",self.offset.unwrap_or_default().to_bits(),self.use_rpe_170_speed.unwrap_or_default()));
+        key.push_str(&format!("{:08x}-{}.",
+            self.offset.unwrap_or_default().to_bits(),self.use_rpe_170_speed.unwrap_or_default()));
+        key.push_str(&format!("{:08x}-{}.",self.aspect().to_bits(),self.force_aspect()));
         let id=key.bytes().fold(2166136261u32,|n,b|(n^u32::from(b)).wrapping_mul(16777619)).max(1);
         let mut name=self.tag("name");
         if name.is_empty(){
@@ -145,6 +147,17 @@ fn wrap_loose(chart:&Path,out:&Path)->Result<(),String>{
     if let Some(side)=find(&format!("{stem}.blockAreaList.json")).or_else(||find("blockAreaList.json")){
         selected.push((side.clone(),64*MIB));
     }
+    let mut extras:Vec<(String,Vec<u8>)>=Vec::new();
+    if let Some(extra)=find("extra.json"){
+        let bytes=read_file(&extra,MIB)?;
+        for path in extra_shader_paths(&bytes){
+            let source=dir.join(&path);
+            let resolved=source.canonicalize().map_err(|_|"无法解析特效着色器路径")?;
+            if !resolved.starts_with(dir){return Err("特效着色器必须位于所选谱面的目录中".into());}
+            extras.push((path,read_file(&resolved,512*1024)?));
+        }
+        extras.push(("extra.json".into(),bytes));
+    }
     let mut writer=ZipWriter::new(File::create(out).map_err(|_|"无法创建谱面临时文件")?);
     let options=SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let err=|e:zip::result::ZipError|e.to_string();
@@ -165,6 +178,12 @@ fn wrap_loose(chart:&Path,out:&Path)->Result<(),String>{
         if std::io::copy(&mut input.take(size+1),&mut writer).map_err(|e|e.to_string())?!=size{
             return Err("读取配套资源时文件已改变".into());
         }
+    }
+    for (name,bytes) in extras{
+        total+=bytes.len() as u64;
+        if total>http::MAX_PACKAGE{return Err("谱面包超过大小限制".into());}
+        writer.start_file(name,options).map_err(err)?;
+        writer.write_all(&bytes).map_err(|e|e.to_string())?;
     }
     writer.finish().map_err(err)?;
     Ok(())

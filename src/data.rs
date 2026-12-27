@@ -30,7 +30,14 @@ pub struct Chart {
     pub offset:f32,
     #[serde(default)]
     pub speed_170:bool,
+    /// Native display aspect ratio used by Phira (`aspectRatio`, 16:9 by default).
+    #[serde(default="default_aspect_ratio")]
+    pub aspect_ratio:f32,
+    /// Keep `aspect_ratio` even on narrower devices instead of stretching.
+    #[serde(default)]
+    pub force_aspect_ratio:bool,
 }
+pub fn default_aspect_ratio()->f32{16./9.}
 impl Chart {
     pub fn key_name(&self)->&str{
         match self.source.as_str(){"LY"=>"LY","Phira"=>"Phira",CUSTOM=>CUSTOM,_=>&self.difficulty}

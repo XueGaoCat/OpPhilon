@@ -250,8 +250,8 @@ struct Event {
     ease: Ease,
 }
 
-#[derive(Clone, Copy)]
-struct Ease {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ease {
     kind: u8,
     left: f32,
     right: f32,
@@ -268,7 +268,7 @@ impl Ease {
         has_bezier: false,
     };
 
-    fn new(kind: i32, left: f32, right: f32, bezier: &[f32; 4], has_bezier: bool) -> Self {
+    pub(super) fn new(kind: i32, left: f32, right: f32, bezier: &[f32; 4], has_bezier: bool) -> Self {
         let left = left.clamp(0., 1.);
         let right = right.clamp(0., 1.);
         Self {
@@ -281,7 +281,7 @@ impl Ease {
     }
 
     /// Map a normalized time 0..=1 through the easing window and function.
-    fn apply(self, u: f32) -> f32 {
+    pub(super) fn apply(self, u: f32) -> f32 {
         let u = u.clamp(0., 1.);
         if self.kind>1 && !self.has_bezier && (self.left>0. || self.right<1.) {
             // RPE selects a sub-curve and normalizes both endpoints.

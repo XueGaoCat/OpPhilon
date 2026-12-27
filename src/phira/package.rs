@@ -44,10 +44,16 @@ struct Info{
     preview_end:Option<f32>,
     offset:Option<f32>,
     use_rpe_170_speed:Option<bool>,
+    aspect_ratio:Option<f32>,
+    force_aspect_ratio:Option<bool>,
     #[serde(flatten)]
     tags:std::collections::BTreeMap<String,serde_yaml::Value>,
 }
 impl Info{
+    fn aspect(&self)->f32{
+        self.aspect_ratio.filter(|v|v.is_finite()&&(0.2..=8.).contains(v)).unwrap_or_else(crate::data::default_aspect_ratio)
+    }
+    fn force_aspect(&self)->bool{self.force_aspect_ratio.unwrap_or(false)}
     fn plain(s:&str)->Self{
         let mut info=Self::default();
         for line in s.lines(){
@@ -60,6 +66,8 @@ impl Info{
                 "previewstart"=>info.preview_start=v.parse().ok(),
                 "previewend"=>info.preview_end=v.parse().ok(),
                 "offset"=>info.offset=v.parse().ok(),
+                "aspectratio"=>info.aspect_ratio=v.parse().ok(),
+                "forceaspectratio"=>info.force_aspect_ratio=v.parse().ok(),
                 "userpe170speed"=>info.use_rpe_170_speed=v.parse().ok(),
                 key=>{info.tags.insert(key.into(),serde_yaml::Value::String(v.into()));}
             }
@@ -78,6 +86,35 @@ fn clean_path(s:&str)->Option<String>{
     }
     if parts.is_empty(){return None;}
     Some(parts.join("/"))
+}
+
+fn extra_member(files:&Files)->Option<(usize,String)>{
+    let preferred=format!("{}extra.json",files.base);
+    files.list.iter().find(|(_,path)|path.eq_ignore_ascii_case(&preferred))
+        .or_else(||files.list.iter().find(|(_,path)|tail(path).eq_ignore_ascii_case("extra.json")))
+        .cloned()
+}
+
+/// Collect `/...` shader paths referenced by an extra.json. Malformed extras
+/// still get saved verbatim; they simply contribute no effects at runtime.
+fn extra_shader_paths(bytes:&[u8])->Vec<String>{
+    let bytes=bytes.strip_prefix(&[239,187,191]).unwrap_or(bytes);
+    let Ok(value)=serde_json::from_slice::<serde_json::Value>(bytes)else{return Vec::new();};
+    let mut paths=Vec::new();
+    for effect in value.get("effects").and_then(|v|v.as_array()).into_iter().flatten(){
+        let Some(name)=effect.get("shader").and_then(|v|v.as_str())else{continue;};
+        let Some(path)=name.strip_prefix('/').and_then(clean_path)else{continue;};
+        if !paths.contains(&path){paths.push(path);}
+    }
+    paths
+}
+
+fn shader_member(files:&Files,path:&str)->Option<(usize,String)>{
+    let clean=clean_path(path.trim_start_matches('/'))?;
+    let preferred=format!("{}{clean}",files.base);
+    files.list.iter().find(|(_,name)|name.eq_ignore_ascii_case(&preferred))
+        .or_else(||files.list.iter().find(|(_,name)|name.eq_ignore_ascii_case(&clean)))
+        .cloned()
 }
 fn ext(s:&str)->String{s.rsplit_once('.').map(|(_,e)|e.to_ascii_lowercase()).unwrap_or_default()}
 fn tail(s:&str)->&str{s.rsplit('/').next().unwrap_or("")}
@@ -184,6 +221,8 @@ struct Installed{
     end:f32,
     offset:f32,
     #[serde(default)] speed_170:bool,
+    #[serde(default="crate::data::default_aspect_ratio")] aspect_ratio:f32,
+    #[serde(default)] force_aspect_ratio:bool,
     #[serde(default,skip_serializing_if="Option::is_none")] local_key:Option<String>,
 }
 impl Installed{
@@ -202,7 +241,8 @@ impl Installed{
             audio:file(&format!("track.{}",self.audio))?,preview_start:self.start,preview_end:self.end,
             charts:vec![Chart{difficulty:e.difficulty_label(),level:e.difficulty,charter:e.charter.clone(),
                 path:file("chart.dat")?,source:chapter.into(),format:self.format.clone(),notes:self.notes,
-                audio:None,cover:None,blur:None,offset:self.offset,speed_170:self.speed_170}],
+                audio:None,cover:None,blur:None,offset:self.offset,speed_170:self.speed_170,
+                aspect_ratio:self.aspect_ratio,force_aspect_ratio:self.force_aspect_ratio}],
             variants:vec![],
         })
     }
@@ -271,6 +311,8 @@ impl Depot {
         let block_bytes=sidecar.as_ref().map(|(i,_)|read_member(&mut zip,*i,64*MIB)).transpose()?;
         let offset=info.offset.filter(|v|v.is_finite() && v.abs()<600.).unwrap_or_default();
         let speed_170=info.use_rpe_170_speed.unwrap_or_default();
+        let aspect_ratio=info.aspect();
+        let force_aspect_ratio=info.force_aspect();
         let (mut entry,local_key)=if let Some(entry)=remote{(entry,None)}else{
             let (entry,key)=info.local_entry(&mut zip,&chart_name,chart_idx,audio_idx,sidecar.as_ref().map(|s|s.0),source)?;
             (entry,Some(key))
@@ -296,6 +338,20 @@ impl Depot {
         save("chart.dat",&buf)?;
         if let Some(bytes)=&block_bytes{save("blockAreaList.json",bytes)?;}
         drop(buf);
+        if let Some((idx,_))=extra_member(&files)
+            && let Ok(extra)=read_member(&mut zip,idx,MIB){
+            for path in extra_shader_paths(&extra){
+                if let Some((idx,_))=shader_member(&files,&path)
+                    && let Ok(source)=read_member(&mut zip,idx,512*1024){
+                    let target=work.0.join("fx").join(&path);
+                    if let Some(parent)=target.parent(){
+                        fs::create_dir_all(parent).map_err(|_|"无法创建特效目录")?;
+                    }
+                    fs::write(&target,source).map_err(|_|"无法保存 Phira 特效着色器")?;
+                }
+            }
+            save("extra.json",&extra)?;
+        }
         let audio=ext(&audio_name);
         if !MUSIC.contains(&audio.as_str()){return Err("不支持此音频格式".into());}
         let track=format!("track.{audio}");
@@ -327,7 +383,7 @@ impl Depot {
         let end=info.preview_end.filter(|v|v.is_finite()&&*v>start+0.2).unwrap_or(start+20.).min(length);
         entry.file.clear();
         entry.illustration.clear();
-        let record=Installed{entry,audio,format:format.into(),notes,start,end,offset,speed_170,local_key};
+        let record=Installed{entry,audio,format:format.into(),notes,start,end,offset,speed_170,aspect_ratio,force_aspect_ratio,local_key};
         save("manifest.json",&serde_json::to_vec_pretty(&record).map_err(|_|"无法写入谱面索引")?)?;
         if !progress(Progress::Preparing){return Err("已取消下载".into());}
         crate::mobile::publish_dir(&work.0,&dest).map_err(|e|format!("无法安装谱面  {e}"))?;
