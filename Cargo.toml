@@ -28,12 +28,12 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 serde_yaml = "0.9.34"
 zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
 
-# Native file dialogs and the Phira HTTP client are desktop-only for the first
-# mobile port; mobile imports go through drag/drop or a shared pack file and
-# skips the online catalog until a platform downloader is wired up.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+# Mobile platforms use the in-game picker for their import directories.
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 rfd = { version = "0.15.4", default-features = false }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem"] }
@@ -43,6 +43,8 @@ jni = "0.22.4"
 ndk-context = "0.1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
+# Use the iOS trust store through Security.framework.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 objc2 = "0.6.4"
 objc2-foundation = "0.3.2"
 objc2-ui-kit = "0.3.2"

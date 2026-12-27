@@ -15,24 +15,7 @@ fn supported(path:&Path)->bool{
 }
 
 fn mobile_charts()->Vec<PathBuf>{
-    let Ok(root)=std::env::current_dir()else{return vec![];};
-    let mut dirs=vec![root.clone()];
-    if let Some(parent)=root.parent().filter(|p|p.ends_with("Documents")){dirs.push(parent.to_owned());}
-    let mut files=vec![];
-    for root in dirs{
-        for dir in [root.clone(),root.join("Charts")]{
-            for item in fs::read_dir(&dir).into_iter().flatten().flatten(){
-                let path=item.path();
-                let name=item.file_name().to_string_lossy().to_ascii_lowercase();
-                if item.file_type().is_ok_and(|t|t.is_file())&&supported(&path)
-                    && (dir!=root||name.ends_with(".pez")||name.ends_with(".pec")||name.starts_with("chart")){
-                    files.push(path);
-                }
-            }
-        }
-    }
-    files.sort();
-    files
+    crate::mobile::inbox::files(crate::mobile::inbox::CHARTS,supported)
 }
 
 #[derive(Default)]
@@ -87,7 +70,7 @@ impl App{
         self.sound("Tap1");
         if crate::mobile::available(){
             match self.imports.picker.open("导入自定义谱面",EXTENSIONS,mobile_charts,
-                "请将 PEZ、ZIP 或谱面和配套音频放入应用目录的 Charts 文件夹。"){
+                "请将 PEZ、ZIP 或谱面和配套音频放入 OpPhilon/Charts/。"){
                 Ok(Some(file))=>self.imports.start(Depot::custom(),vec![file]),
                 Err(e)=>self.notice(e),
                 _=>{}

@@ -221,6 +221,21 @@ impl App{
     fn end_replay(&mut self){
         if self.event_return==Songs{self.load_page(Songs);}else{self.go(Replay);}
     }
+    // A chapter VII replay crosses three separately installable collections.
+    // Check the remaining route before entering it, including direct jumps.
+    fn missing_replay_song(&self,id:u8)->Option<&'static str>{
+        let parts:&[u8]=match id {
+            18|16=>&[16,17,20],17=>&[17,20],_=>std::slice::from_ref(&id),
+        };
+        parts.iter().map(|&i|event_song(i)).find(|name|self.db.song_index(name).is_none())
+    }
+    pub(super) fn start_replay(&mut self,id:u8){
+        if let Some(name)=self.missing_replay_song(id){
+            self.notice(format!("重演需要 {name}，请先安装对应的章节包。"));
+            return;
+        }
+        self.go(if id==18{Movie(id)}else{Event(id)});
+    }
     pub fn replay(&mut self){
         bg("MainStory7Blur",0.6); TriGrid::Special.draw(self.grid_time(),0.48);
         fit("重演",191.,65.,42.,600.,WHITE);
@@ -228,17 +243,19 @@ impl App{
         center("重演中的成绩不会写入游玩记录",800.,149.,26.,WHITE);
         for (n,(id,song)) in [(14,"第五章"),(15,"第六章"),(18,"第七章")].iter().enumerate(){
             let x=159.+440.*n as f32;
-            let img=&self.db.songs[self.db.find(event_song(*id))];
-            cover(&img.cover,x,214.,414.,484.,130.,WHITE);
+            let img=self.db.song_index(event_song(*id)).map(|i|&self.db.songs[i]);
+            if let Some(s)=img{cover(&s.cover,x,214.,414.,484.,130.,WHITE);}
+            else{quad(x,214.,414.,484.,130.,a(BLACK,0.65));}
             gradient(x-39.,410.,414.,288.,77.,a(BLACK,0.),a(BLACK,0.85));
             fit(song,x+10.,586.,25.,345.,WHITE);
-            title(&img.title,x,643.,48.,380.,WHITE);
+            let name=img.map_or("未安装",|s|s.title.as_str());
+            title(name,x,643.,48.,380.,WHITE);
             if hover(x,214.,414.,484.){quad(x,214.,414.,484.,130.,a(WHITE,0.15));}
-            if clicked(x,214.,414.,484.){self.go(if *id==18 {Movie(18)}else {Event(*id)});return;}
+            if clicked(x,214.,414.,484.){self.start_replay(*id);return;}
         }
         if button("自动演奏",127.,761.,208.,66.,self.lib.auto){self.lib.auto=!self.lib.auto;}
         for (n,(id,song)) in [(16,"Chronostasis"),(17,"Glaciaxion"),(19,"时钟之路"),(20,"Rrhar'il")].iter().enumerate(){
-            if button(song,378.+278.*n as f32,761.,263.,66.,false){self.go(Event(*id));return;}
+            if button(song,378.+278.*n as f32,761.,263.,66.,false){self.start_replay(*id);return;}
         }
         if back(){self.go(Saturn);}
     }
@@ -262,13 +279,23 @@ impl App{
         center("F1   场景预览        F11   全屏        F12   截图        Esc   返回",800.,884.,21.,WHITE);
         if back(){self.go(Chapters);}
     }
+    fn demo_charts(&self)->Option<[(usize,usize);3]>{
+        let all=&self.db.chapters[0].members;
+        if all.is_empty(){return None;}
+        let start=self.db.song_index("Glaciaxion")
+            .and_then(|id|all.iter().position(|&i|i==id)).unwrap_or(0);
+        Some(std::array::from_fn(|n|{
+            let id=all[(start+n)%all.len()];
+            (id,self.db.songs[id].diff(["IN","HD","IN"][n]))
+        }))
+    }
     fn demo_play(&mut self,index:u8){
-        let id=self.db.find("Glaciaxion");
-        let diff=self.db.songs[id].diff("IN");
+        let Some(charts)=self.demo_charts()else{return;};
+        let (id,diff)=charts[0];
         let course=index==9||index==8;
         self.select_chapter(0,course);
         self.lib.song=id;self.lib.diff=diff;
-        self.lib.picks=vec![(id,diff),(id+1,1),(id+2,2)];
+        self.lib.picks=charts.to_vec();
         self.stage=Stage{auto:true,current:(id,diff),..Default::default()};
         if course{self.stage.course=self.lib.picks.clone();}
         for &(i,d) in if course {self.lib.picks.as_slice()}else{&self.lib.picks[..1]} {
@@ -291,20 +318,32 @@ impl App{
         self.toast=None;
         self.event_return=Replay;
         if story_only(id)&&!self.story_tools{self.go(Menu);return;}
+        let available=self.db.chapters[0].members.len();
+        if (matches!(id,7|12|13|40) && available==0) || (matches!(id,8|9|44) && available<3){
+            if self.scene!=Menu{self.go(Chapters);}
+            self.notice("此预览需要已安装的章节谱面。");
+            return;
+        }
         self.return_to=Chapters;
         match id {
             0=>self.go(Boot),1=>self.go(Dsp),2|3=>self.go(Splash(id)),34=>self.go(Splash(4)),
             4=>{self.loading_to=Chapters;self.go(Turn)},5=>{self.loading_to=Chapters;self.go(Loading)},6=>self.go(Chapters),
-            7|44=>{if self.gallery{self.lib.song=self.db.find("Glaciaxion");self.lib.diff=2;} self.select_chapter(0,id==44); }
+            7|44=>{
+                if self.gallery && let Some(picks)=self.demo_charts(){(self.lib.song,self.lib.diff)=picks[0];}
+                self.select_chapter(0,id==44);
+            }
             8 if !self.gallery=>{
-                self.select_chapter(0,true);let i=self.db.find("Glaciaxion");
-                self.lib.picks=vec![(i,0),(i+1,1),(i+2,2)];self.begin_selection();
+                if let Some(mut charts)=self.demo_charts(){
+                    self.select_chapter(0,true);
+                    charts[0].1=self.db.songs[charts[0].0].diff("EZ");
+                    self.lib.picks=charts.to_vec();self.begin_selection();
+                }
             }
             12 if !self.gallery=>{self.select_chapter(0,false);self.begin_selection();}
             8|9|12|13|40=>self.demo_play(id),
             10=>{self.settings=Settings{filter:self.lib.diff.min(3),..Default::default()};self.go(Settings);}
             11=>{self.settings=Settings{tab:2,..Default::default()};self.go(Fix);}
-            18=>self.go(Movie(18)),14..=17|19..=20=>self.go(Event(id)),
+            14..=20=>self.start_replay(id),
             23=>self.enter_ch8(),
             24=>self.go(Movie(24)),
             26=>self.go(Movie(26)),
@@ -330,8 +369,10 @@ impl App{
         screenshot(name);next_frame().await;
     }
     pub async fn gallery(&mut self){
+        let partial=self.db.chapters.iter().any(|c|c.missing());
         for &(i,_) in SCENES{
-            if story_only(i)&&!self.story_tools{continue;}
+            if story_only(i)&&(!self.story_tools||partial){continue;}
+            if matches!(i,14..=20)&&self.missing_replay_song(i).is_some(){continue;}
             self.jump(i);
             let sample=match i{0=>0.85,1=>0.4,4=>0.12,5=>0.8,8|42=>1.,15=>2.4,18=>0.65,25=>0.3,37=>4.0,23|28|29|30|35=>1.7,_=>1.7};
             let video_scene=matches!(i,18|15|24|26|27|31|33|37);
@@ -358,7 +399,7 @@ impl App{
                 self.go(Chapters);
                 self.lib.chapter=i;self.lib.deck.reset(i,self.db.chapters.len());
                 self.snap(&format!("chapter-{label}"),1.2).await;
-                if key.starts_with("Extra"){
+                if key.starts_with("Extra")&&!self.db.chapters[i].missing(){
                     self.select_chapter(i,false);
                     self.snap(&format!("songs-{label}"),1.2).await;
                 }
@@ -368,6 +409,8 @@ impl App{
                 }
             }
         }
+        // Remaining snapshots are authored for the complete development library.
+        if partial{return;}
         let ly=self.db.find("ENERGYSYNERGYMATRIX");
         if self.db.songs[ly].charts.iter().any(|c|c.source=="LY"){
             self.lib.song=ly;self.lib.diff=self.db.songs[ly].diff("LY");

@@ -61,19 +61,12 @@ impl Query{
         }else if text.chars().all(|c|c.is_ascii_digit()){
             text
         }else if text.contains("://") || text.contains("/chart/"){
-            // Paste parsing uses the desktop URL type. Mobile only accepts a
-            // numeric ID (or `#id`) until the online catalog is wired up.
-            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-            {
-                let link=if text.contains("://"){text.to_owned()}else{format!("https://{text}")};
-                let url=reqwest::Url::parse(&link).map_err(|_|"谱面链接格式有误")?;
-                if !matches!(url.host_str(),Some("phira.moe"|"www.phira.moe"|"phira.5wyxi.com"|"api.phira.cn")){
-                    return Err("请粘贴 Phira 的谱面链接或输入数字 ID".into());
-                }
-                return Self::parse_id(url.path().trim_end_matches('/').strip_prefix("/chart/").unwrap_or(""));
+            let link=if text.contains("://"){text.to_owned()}else{format!("https://{text}")};
+            let url=reqwest::Url::parse(&link).map_err(|_|"谱面链接格式有误")?;
+            if !matches!(url.host_str(),Some("phira.moe"|"www.phira.moe"|"phira.5wyxi.com"|"api.phira.cn")){
+                return Err("请粘贴 Phira 的谱面链接或输入数字 ID".into());
             }
-            #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-            { return Err("请输入数字谱面 ID 或 #ID".into()); }
+            return Self::parse_id(url.path().trim_end_matches('/').strip_prefix("/chart/").unwrap_or(""));
         }else{return Ok(None)};
         Self::parse_id(id)
     }

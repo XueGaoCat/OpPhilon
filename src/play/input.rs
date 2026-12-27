@@ -86,7 +86,9 @@ impl Inputs {
     pub fn poll(&mut self, time: f32) -> Vec<Contact> {
         let mut contacts = Vec::new();
         let mut last = std::mem::take(&mut self.previous);
+        let viewport=crate::ui::play_area::current().filter(|frame|frame.inset());
         let mut pointer = |id, position: Vec2, pressed:bool| {
+            if viewport.is_some_and(|frame|!frame.canvas.contains(position)){return;}
             let flick = !pressed && last.remove(&id).is_some_and(|(p, t)| {
                 let dt = (time - t).max(0.004);
                 dt < 0.12 && position.distance(p) > (460. * dt).max(3.)

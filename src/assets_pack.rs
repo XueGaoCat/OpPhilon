@@ -20,6 +20,8 @@ use std::{
 };
 use zip::ZipArchive;
 pub(crate) mod chapters;
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+mod mobile;
 
 const PACK_MANIFEST_FILE: &str = "assetspack.json";
 const INSTALLED_MANIFEST_FILE: &str = "assets-pack.json";
@@ -208,6 +210,8 @@ pub fn prepare() -> Result<Runtime, String> {
         true
     };
     let root = env::current_dir().map_err(|e| format!("无法读取数据目录  {e}"))?;
+    #[cfg(any(target_os="android",target_os="ios"))]
+    crate::mobile::inbox::prepare(&root);
     let mut pending = Vec::new();
     if imports.is_empty() && public && let Some(path)=read_pending_path(&root) {pending.push(path);}
     for file in imports {
@@ -221,6 +225,10 @@ pub fn prepare() -> Result<Runtime, String> {
         }else{
             return Err(format!("找不到 AssetsPack: {}", file.display()));
         }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if public && pending.is_empty() {
+        pending=mobile::discover(&root,true);
     }
     let needs_pack = !root.join("assets/catalog.json").is_file() || !pending.is_empty();
     Ok(Runtime { root, needs_pack, public, pending })
@@ -242,41 +250,9 @@ pub fn pick_packs() -> Vec<PathBuf> {
         .pick_files().unwrap_or_default()
 }
 
-// The mobile builds have no desktop picker. Look only in the app's own
-// directory when the player explicitly requests an import. An exact name
-// wins over versioned packs, so the choice is independent of directory order.
-#[cfg(any(test, target_os = "android", target_os = "ios"))]
-fn mobile_pack_in(root: &Path) -> Option<PathBuf> {
-    for ext in PACK_EXTENSIONS {
-        let path = root.join(format!("AssetsPack.{ext}"));
-        if path.is_file() { return Some(path); }
-    }
-    let mut packs = fs::read_dir(root).ok()?.flatten().map(|entry| entry.path()).filter(|path| {
-        path.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("OpPhilon-AssetsPack-"))
-            && is_pack_file(path) && path.is_file()
-    });
-    let first = packs.next()?;
-    packs.next().is_none().then_some(first)
-}
-
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn pick_packs() -> Vec<PathBuf> {
-    let Ok(root)=env::current_dir()else{return vec![];};
-    let files=mobile_packs(&root);
-    #[cfg(target_os = "ios")]
-    if files.is_empty() && let Some(parent) = root.parent() && parent.ends_with("Documents") {
-        return mobile_packs(parent);
-    }
-    files
-}
-
-#[cfg(any(test,target_os = "android", target_os = "ios"))]
-fn mobile_packs(root:&Path)->Vec<PathBuf>{
-    let files=pack_directory(&root.join("Packs"));
-    if !files.is_empty(){return files;}
-    if let Some(single)=mobile_pack_in(root){return vec![single];}
-    pack_directory(root).into_iter().filter(|f|f.file_name().and_then(|s|s.to_str())
-        .is_some_and(|s|s.starts_with("OpPhilon-AssetsPack-"))).collect()
+    env::current_dir().map(|root|mobile::discover(&root,false)).unwrap_or_default()
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux",
@@ -295,7 +271,7 @@ pub fn clear_pending() {
     let _ = fs::remove_file(pending_path());
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PackManifest {
     pub format: u32,
@@ -736,7 +712,7 @@ pub fn import_pack(
             fs::rename(&assets, &backup)
                 .map_err(|e| format!("无法替换现有资源，请关闭占用资源的程序后重试  {e}"))?;
         }
-        if let Err(e) = fs::rename(&staging_assets, &assets) {
+        if let Err(e) = crate::mobile::publish_dir(&staging_assets, &assets) {
             if had_old {
                 let _ = fs::rename(&backup, &assets);
             }
@@ -755,11 +731,7 @@ pub fn import_pack(
         }
         Ok(manifest)
     })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-    } else {
-        let _ = fs::remove_dir_all(&staging);
-    }
+    let _ = fs::remove_dir_all(&staging);
     result = result.map_err(|e| format!("导入失败: {e}"));
     result
 }
@@ -892,7 +864,7 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
             } else if existing {
                 ("OpPhilon 已安装游戏资源。", "可以单独添加或更新章节包，已安装的其他章节会保留。", "ASSETS_PACK_INSTALLED")
             } else if cfg!(any(target_os = "android", target_os = "ios")) {
-                ("请安装必备底包。", "将底包和需要的章节包放入下方目录的 Packs 文件夹，再点「读取资源包」。", "ASSETS_PACK_REQUIRED")
+                ("请安装必备底包。", "将 Base 和所需章节的 ZIP 放入下方目录，或复制整个 AssetsPacks 文件夹，再点「读取资源包」。", "ASSETS_PACK_REQUIRED")
             } else {
                 ("请安装必备底包。", "可同时选择或拖入底包和多个章节包，也可以稍后在章节页添加。", "ASSETS_PACK_REQUIRED")
             };
@@ -983,15 +955,82 @@ mod tests {
         let root = &temp.0;
         fs::write(root.join("chart.zip"), []).unwrap();
         fs::create_dir(root.join("OpPhilon-AssetsPack-empty.zip")).unwrap();
-        assert_eq!(mobile_pack_in(root), None);
+        assert!(mobile::discover(root,false).is_empty());
         let versioned = root.join("OpPhilon-AssetsPack-4.1.0.zip");
         fs::write(&versioned, []).unwrap();
-        assert_eq!(mobile_pack_in(root), Some(versioned));
+        assert_eq!(mobile::discover(root,false),[versioned]);
         fs::write(root.join("OpPhilon-AssetsPack-old.pack"), []).unwrap();
-        assert_eq!(mobile_pack_in(root), None);
+        assert!(mobile::discover(root,false).is_empty());
         let exact = root.join("AssetsPack.zip");
         fs::write(&exact, []).unwrap();
-        assert_eq!(mobile_pack_in(root), Some(exact));
+        assert_eq!(mobile::discover(root,false),[exact]);
+    }
+
+    #[test]
+    fn mobile_sees_split_names_in_all_three_places_without_reinstalling() {
+        let temp=TempRoot::new("android-root");
+        let root=&temp.0;
+        crate::mobile::inbox::prepare(root);
+        let folder=root.join("AssetsPacks");
+        fs::create_dir(&folder).unwrap();
+        let base=root.join("Base-4.1.0.zip");
+        let part=root.join("Single-4.1.0.zip");
+        let extra=folder.join("ExtraSP-4.1.0.zip");
+        let base_meta=br#"{"format":2,"kind":"base","version":"4.1.0"}"#;
+        let single_meta=br#"{"format":2,"kind":"chapter","chapter":"Single","version":"4.1.0"}"#;
+        let sp_meta=br#"{"format":2,"kind":"chapter","chapter":"ExtraSP","version":"4.1.0"}"#;
+        for (file,meta) in [(&base,base_meta.as_slice()),(&part,single_meta.as_slice()),(&extra,sp_meta.as_slice())] {
+            write_pack(file,&[("assetspack.json",meta.to_vec())]);
+        }
+        fs::copy(&base,root.join("Packs/OpPhilon-AssetsPack-Base-4.1.0.zip")).unwrap();
+        fs::copy(&extra,root.join("Skins/Unrelated.zip")).unwrap();
+        fs::write(root.join("AssetsPack.zip"),[]).unwrap();
+        for path in ["charts.pez","Christmas.zip","SkinPack.zip","Charts/another.zip","Fonts/font.zip"]{
+            fs::write(root.join(path),[]).unwrap();
+        }
+        assert_eq!(mobile::discover(root,true),[base.clone(),part.clone(),extra.clone()]);
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/catalog.json"),b"[]").unwrap();
+        fs::write(root.join("assets/chapters.json"),br#"{"version":"4.1.0","game":"4.1.0","original_count":1,"order":[],
+            "chapters":[{"id":"Single","label":"Single","songs":["A"]},{"id":"ExtraSP","label":"SP","songs":["B"]}]}"#).unwrap();
+        fs::write(root.join(INSTALLED_MANIFEST_FILE),base_meta).unwrap();
+        for (id,meta) in [("Single",single_meta.as_slice()),("ExtraSP",sp_meta.as_slice())]{
+            let dir=root.join("chapters").join(id);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("catalog.json"),b"[]").unwrap();
+            fs::write(dir.join(chapters::RECEIPT),meta).unwrap();
+            if id=="Single" {assert_eq!(mobile::discover(root,true),[extra.clone()]);}
+        }
+        assert!(mobile::discover(root,true).is_empty());
+        assert_eq!(mobile::discover(root,false),[base,part,extra]);
+    }
+
+    // A test runner on a device can exercise the production first-run path
+    // against an isolated, explicitly flagged copy of the release ZIPs.
+    #[cfg(target_os="android")]
+    #[test]
+    #[ignore="Requires an isolated Android OPPHILON_DATA fixture with split ZIPs"]
+    fn android_import_fixture(){
+        let Some(dir)=env::var_os("OPPHILON_DATA")else{return;};
+        let dir=PathBuf::from(dir);
+        assert!(dir.join(".opphilon-test").is_file());
+        let runtime=prepare().unwrap();
+        assert_eq!(fs::canonicalize(&runtime.root).unwrap(),fs::canonicalize(&dir).unwrap());
+        for folder in ["Skins","Charts","Packs","Fonts"]{assert!(runtime.root.join(folder).is_dir());}
+        let start=Instant::now();
+        let files=import_order(runtime.pending.clone(),&runtime.root).unwrap();
+        eprintln!("pending={} preflight={:?}",files.len(),start.elapsed());
+        for file in files {
+            let m=import_pack(&file,&runtime.root,&mut |_|{}).unwrap();
+            eprintln!("installed {:?} {} files {:?} elapsed",file.file_name(),m.files,start.elapsed());
+        }
+        let data=crate::data::Data::load().unwrap();
+        let count=data.chapters.iter().filter(|c|!c.missing()&&!c.community()).count();
+        eprintln!("{} songs, {} available collections",data.songs.len(),count);
+        assert!(data.songs.iter().any(|s|s.id=="Introduction"));
+        assert!(data.songs.iter().any(|s|s.chapter=="ExtraSP"));
+        assert!(data.songs.iter().any(|s|s.chapter=="Single"));
+        assert!(mobile::discover(&runtime.root,true).is_empty());
     }
 
     fn write_pack(path: &Path, files: &[(&str, Vec<u8>)]) {
@@ -1063,7 +1102,7 @@ mod tests {
         };
         part("Single","1","A");
         assert!(import_pack(&chapter,&root,&mut |_|{}).unwrap_err().contains("底包"));
-        let order=import_order(mobile_packs(&temp.0),&root).unwrap();
+        let order=import_order(mobile::discover(&temp.0,false),&root).unwrap();
         assert_eq!(order,[base.clone(),chapter.clone()]);
         let install=|path:&Path|import_pack(path,&root,&mut |_|{});
         install(&base).unwrap();
@@ -1246,7 +1285,7 @@ pub async fn import_screen(
         if action.choose && matches!(state, State::Idle { .. }) {
             files=pick_packs();
             if files.is_empty() && cfg!(any(target_os="android",target_os="ios")) {
-                state = State::Idle { error: Some("请将必备底包或章节包放入下方数据目录内的 Packs 文件夹。".into()) };
+                state = State::Idle { error: Some("未找到资源包。请将 Base 和章节 ZIP 放在下方目录、Packs 或 AssetsPacks 文件夹内，无需解压。".into()) };
             }
         }
         if action.skip && matches!(state, State::Idle { .. }) {

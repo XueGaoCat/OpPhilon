@@ -19,6 +19,8 @@ mod settings;
 mod skins_ui;
 #[path = "fonts_ui.rs"]
 mod fonts_ui;
+#[path = "safe_area.rs"]
+mod safe_area;
 #[path = "file_picker.rs"]
 mod file_picker;
 #[path = "custom.rs"]
@@ -42,7 +44,7 @@ use std::{fs,path::Path};
 #[derive(Copy,Clone,PartialEq,Eq,Debug)]
 enum Scene {
     Boot,Dsp,Splash(u8),Turn,Loading,Chapters,Songs,PhiraOnline,CourseStart,CourseEnd,
-    Settings,SkinsPage,FontsPage,Fix,Ready,Game,Pause,Countdown,Results,Event(u8),Movie(u8),
+    Settings,SkinsPage,FontsPage,SafeArea,Fix,Ready,Game,Pause,Countdown,Results,Event(u8),Movie(u8),
     Credits,SaturnBoot,Saturn,Replay,Black,Menu,
     Ch8,Ch9,Ch9P2,Ch9Fake,Puzzle,Deduct,DeductEnd,DsIntro,
 }
@@ -60,6 +62,7 @@ struct App {
     settings:Settings,
     skins:skins_ui::Skins,
     fonts:fonts_ui::FontMenu,
+    area:safe_area::Editor,
     imports:custom::Imports,
     caps:caps::Caps,
     stage:Stage,
@@ -111,7 +114,7 @@ impl App {
             toast:font_error.map(|e|format!("已切回 Noto Sans SC。{e}"))
                 .or_else(||skin_error.map(|e|format!("已切回默认材质。{e}")))
                 .map(|text|(text,get_time()+10.)),skins:Default::default(),settings:Settings::default(),caps:caps::Caps::default(),stage:Stage::default(),saturn:saturn::Saturn::default(),
-            fonts:Default::default(),imports:Default::default(),
+            fonts:Default::default(),area:Default::default(),imports:Default::default(),
             credits_pos:-1.,hold:0.,video:None,intro_tip,quit:false,gallery,full:false,return_to:Chapters,loading_to:Chapters,
             story_tools:false,id_until:0.,loading_image:0,rehearsal:None,temporary,event_return:Replay,wipe:None,packs:vec![]}
     }
@@ -136,7 +139,7 @@ impl App {
         }
         self.packs=crate::assets_pack::pick_packs();
         if self.packs.is_empty() && cfg!(any(target_os="android",target_os="ios")){
-            self.notice("请将底包或章节包放入应用数据目录下的 Packs 文件夹。");
+            self.notice("请将 Base 或章节 ZIP 放入 OpPhilon 目录或其中的 Packs、AssetsPacks 文件夹。");
         }
     }
     fn sound(&self,name:&str){self.audio.fx(name,self.cfg.effects);}
@@ -155,11 +158,14 @@ impl App {
         // diagonal wipe; keep the page that was just on screen for it.
         self.wipe=if to==Turn || (to==Ready && from==Songs) {ui::grab_viewport()}else{None};
         set_layout(match to {
+            Game|Pause|Countdown=>Layout::Play,
+            Turn if layout()==Layout::Play=>Layout::Wide,
             Turn=>layout(),
             Songs|Chapters|Ready|CourseStart|Loading=>Layout::Center,
             Settings=>Layout::Top,
             _=>Layout::Wide
         });
+        if layout()==Layout::Play{play_area::activate(self.cfg.play_area);}
         self.scene=to;self.page_time=0.;self.entered=get_time();
         cancel_pointer();
         self.id_until=0.;
@@ -299,6 +305,7 @@ impl App {
             Settings=>self.settings_screen(),
             SkinsPage=>self.skin_screen(),
             FontsPage=>self.font_screen(),
+            SafeArea=>self.safe_area_screen(),
             Fix=>self.fix(),
             Credits=>self.credits(),
             Event(27)=>self.df_event(),

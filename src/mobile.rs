@@ -1,9 +1,29 @@
-//! Small platform bridge for mobile text input prompts.
+//! Platform bridge for mobile text input, file imports and gameplay safe areas.
 //!
 //! Macroquad renders into a `SurfaceView`/`CAMetalLayer`, so the in-game
 //! character queue is not a reliable replacement for a real soft keyboard.
 //! Mobile builds ask the platform for a native prompt instead. The game keeps
 //! polling the result and stays fully in charge of saving the profile.
+
+pub(crate) mod inbox;
+
+/// Android's emulated storage can keep the old FUSE path for a child of a
+/// renamed directory. A stat can succeed while open still returns ENOENT.
+/// Finish publication on the import worker before anyone consumes the files.
+pub(crate) fn publish_dir(from:&std::path::Path,to:&std::path::Path)->std::io::Result<()>{
+    #[cfg(target_os="android")]
+    let expected=publication::relative_files(from)?;
+    std::fs::rename(from,to)?;
+    #[cfg(target_os="android")]
+    if let Err(e)=publication::verify(to,expected){
+        std::fs::rename(to,from)?;
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[cfg(any(test,target_os="android"))]
+mod publication;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextResult {
@@ -19,6 +39,8 @@ pub fn available() -> bool {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod imp {
     use super::TextResult;
+
+    pub fn safe_insets()->[f32;4]{[0.;4]}
 
     pub fn begin_text_input(
         _title: &str,
@@ -69,6 +91,16 @@ mod imp {
         // SAFETY: Miniquad stores a global reference in ACTIVITY during
         // Activity.onCreate and keeps it until the Activity is destroyed.
         Ok(unsafe { JObject::from_raw(env, raw as jni::sys::jobject) })
+    }
+
+    pub fn safe_insets()->[f32;4]{
+        // Read the fractions prepared on the UI thread, one coherent sample
+        // for all four sides. No SurfaceView calls on the render thread.
+        let value=with_env(|env|{
+            let activity=activity(env)?;
+            env.call_method(&activity,jni_str!("mobileSafeInsets"),jni_sig!("()J"),&[])?.j()
+        }).unwrap_or(0) as u64;
+        std::array::from_fn(|i|((value>>(16*i))&0xffff) as f32/10000.)
     }
 
     pub fn begin_text_input(
@@ -177,6 +209,33 @@ mod imp {
         result: Option<Result<String, ()>>,
     }
     static STATE: Mutex<State> = Mutex::new(State { open: false, result: None });
+    static INSETS:Mutex<[f32;4]>=Mutex::new([0.;4]);
+
+    #[allow(deprecated)]
+    fn update_insets(mtm:MainThreadMarker){
+        let app=UIApplication::sharedApplication(mtm);
+        let Some(window)=app.keyWindow()else{return;};
+        let Some(controller)=window.rootViewController()else{return;};
+        let Some(view)=controller.view()else{return;};
+        let size=view.bounds().size;
+        if size.width<=0.||size.height<=0.{return;}
+        let safe=view.safeAreaInsets();
+        if let Ok(mut sample)=INSETS.lock(){
+            *sample=[(safe.left/size.width) as f32,(safe.top/size.height) as f32,
+                (safe.right/size.width) as f32,(safe.bottom/size.height) as f32];
+        }
+    }
+
+    pub fn safe_insets()->[f32;4]{
+        if let Some(mtm)=MainThreadMarker::new(){
+            update_insets(mtm);
+        }else{
+            DispatchQueue::main().exec_async(||{
+                if let Some(mtm)=MainThreadMarker::new(){update_insets(mtm);}
+            });
+        }
+        INSETS.lock().map(|v|*v).unwrap_or_default()
+    }
 
     struct Request {
         title: String,
@@ -289,4 +348,4 @@ mod imp {
     }
 }
 
-pub use imp::{begin_text_input, cancel_text_input, is_text_input_open, poll_text_input};
+pub use imp::{begin_text_input, cancel_text_input, is_text_input_open, poll_text_input, safe_insets};

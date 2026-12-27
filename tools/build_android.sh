@@ -52,6 +52,13 @@ linker="$bin/$triple$min_api-clang$suffix"
 if [[ -n "$suffix" ]]; then linker=$(cygpath -m "$linker"); fi
 link_var=$(printf '%s' "$arch" | tr '[:lower:]-' '[:upper:]_')
 export "CARGO_TARGET_${link_var}_LINKER=$linker"
+# rustls uses ring, whose C and assembly objects must use the Android NDK
+# for the same ABI and minimum API as rustc.
+target_var=${arch//-/_}
+export "CC_${target_var}=$linker"
+ar="$bin/llvm-ar"
+if [[ -n "$suffix" ]]; then ar=$(cygpath -m "$ar.exe"); fi
+export "AR_${target_var}=$ar"
 printf 'Android %s, %s, API %s, compiler: %s\n' "$arch" "$abi" "$min_api" "$linker"
 
 # Explicit target dir makes the APK's library input independent of local Cargo

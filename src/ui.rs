@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap, fs};
 mod trigrid;
 pub(crate) mod fonts;
 pub use trigrid::TriGrid;
+pub mod play_area;
 
 pub const W: f32 = 1600.;
 pub const H: f32 = 900.;
@@ -76,14 +77,14 @@ pub fn a(mut c:Color, alpha:f32)->Color { c.a *= alpha.clamp(0.,1.); c }
 pub fn ease(t:f32)->f32 {1.-(1.-t.clamp(0.,1.)).powi(3)}
 pub fn smooth(t:f32)->f32{let u=t.clamp(0.,1.);u*u*(3.-2.*u)}
 #[derive(Clone,Copy,Default,PartialEq)]
-pub enum Layout{#[default] Wide,Center,Top}
+pub enum Layout{#[default] Wide,Center,Top,Play}
 thread_local!{
     static LAYOUT:std::cell::Cell<Layout>=const{std::cell::Cell::new(Layout::Wide)};
 }
 pub fn set_layout(mode:Layout){LAYOUT.set(mode);}
 pub fn layout()->Layout{LAYOUT.get()}
 pub fn tablet()->f32{
-    if layout()==Layout::Wide{return 0.;}
+    if matches!(layout(),Layout::Wide|Layout::Play){return 0.;}
     ((screen_height()/screen_width().max(1.)*W-H)/298.).clamp(0.,1.)
 }
 /// Logical canvas covering the whole window at the 1600x900 design scale.
@@ -118,6 +119,7 @@ pub fn set_test_canvas(rect:Option<Rect>){TEST_CANVAS.with(|c|c.set(rect));}
 pub fn bounds()->Rect{
     #[cfg(test)]
     if let Some(rect)=TEST_CANVAS.with(|c|c.get()){return rect;}
+    if let Some(frame)=play_area::current(){return frame.canvas;}
     let b=fill_bounds();
     let aspect=screen_width().max(1.)/screen_height().max(1.);
     // The tuned tablet crop/scale is kept for landscape tablet ratios. For
@@ -139,16 +141,20 @@ pub fn bottom()->f32{let b=bounds();b.y+b.h}
 /// Right edge of the current logical canvas.
 pub fn canvas_right()->f32{let b=bounds();b.x+b.w}
 pub fn center_x()->f32{bounds().center().x}
-/// The physical viewport always covers the complete window now; the logical
-/// canvas aspect matches the window, so nothing is stretched or letterboxed.
+/// Menus use the full window. Gameplay uses the same viewport for touch
+/// coordinates, rendering, the noise overlay and pause captures.
 pub fn camera()->Camera2D {
     let b=bounds();
     // Positive zoom on screen maps the top-left of the viewport to (0,0).
     let mut cam=Camera2D{zoom:vec2(2./b.w,2./b.h),target:b.center(),..Default::default()};
     cam.viewport=Some((0,0,screen_width().round().max(1.) as i32,screen_height().round().max(1.) as i32));
+    if let Some(frame)=play_area::current(){cam.viewport=Some(frame.gpu_viewport());}
     cam
 }
-pub fn point(x:f32,y:f32)->Vec2 {camera().screen_to_world(vec2(x,y))}
+pub fn point(x:f32,y:f32)->Vec2 {
+    if let Some(f)=play_area::current(){return f.point(vec2(x,y));}
+    camera().screen_to_world(vec2(x,y))
+}
 pub fn mouse()->Vec2 {GESTURE.with_borrow(|g|g.last)}
 pub fn hover(x:f32,y:f32,w:f32,h:f32)->bool{ Rect::new(x,y,w,h).contains(mouse()) }
 #[derive(Default)]
@@ -185,6 +191,7 @@ thread_local! {
     static CACHE:RefCell<Cache> = RefCell::new(Cache::new());
 }
 pub fn begin() {
+    play_area::refresh();
     let (x,y)=mouse_position();
     begin_pointer(point(x,y),is_mouse_button_down(MouseButton::Left),
         is_mouse_button_pressed(MouseButton::Left),is_mouse_button_released(MouseButton::Left));
@@ -390,8 +397,10 @@ pub fn clip_rect(r:Rect,f:impl FnOnce()){
 pub struct Snapshot { target:RenderTarget, crop:Rect }
 
 pub fn grab_viewport()->Option<Snapshot>{
-    let (x,y,w,h)=camera().viewport?;
     let (sw,sh)=(screen_width(),screen_height());
+    // The outgoing game already painted its margins. Preserve the entire
+    // window when the wipe switches back to the normal menu camera.
+    let (x,y,w,h)=if layout()==Layout::Play{(0,0,sw as i32,sh as i32)}else{camera().viewport?};
     if sw<1.||sh<1.||w<=0||h<=0{return None;}
     // The capture must see the geometry queued before the click.
     unsafe{get_internal_gl().flush();}

@@ -1,9 +1,6 @@
-//! Public Phira HTTP client (desktop) with a no-network stub on mobile. The
-//! mobile build keeps the same API surface so the workshop UI still compiles,
-//! and reports "online charts are not supported yet" at runtime.
-use super::{Depot,Entry,Page,Query};
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use super::PAGE_SIZE;
+//! Public Phira client shared by desktop and mobile. Network and decoding
+//! work is performed by the workshop's background workers.
+use super::{Depot,Entry,Page,Query,PAGE_SIZE};
 use crate::data::Song;
 use std::io::{self,Read,Write};
 
@@ -41,7 +38,6 @@ pub(super) fn transfer(mut input:impl Read,mut output:impl Write,total:Option<u6
     Ok(())
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod backend {
     use super::*;
     use reqwest::{Url,blocking::{Client as Http,Response},redirect::Policy};
@@ -181,20 +177,6 @@ mod backend {
                 assert!(!trusted(&Url::parse(s).unwrap()));
             }
         }
-    }
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-mod backend {
-    use super::*;
-    const MESSAGE:&str="移动端暂不支持在线谱面，请导入本地 Phira 谱面包";
-    #[derive(Clone)]
-    pub struct Client;
-    impl Client {
-        pub fn new()->Result<Self,String>{Err(MESSAGE.into())}
-        pub fn page(&self,_q:&Query)->Result<Page,String>{Err(MESSAGE.into())}
-        pub fn art(&self,_entry:&Entry,_small:bool)->Result<image::RgbaImage,String>{Err(MESSAGE.into())}
-        pub fn install(&self,_entry:&Entry,_depot:&Depot,_progress:impl FnMut(Progress)->bool)->Result<Song,String>{Err(MESSAGE.into())}
     }
 }
 

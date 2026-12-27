@@ -115,7 +115,10 @@ fn install_at(path:&Path,root:&Path)->Result<String,String>{
     let id=format!("{:x}-{:x}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_nanos());
     fs::create_dir_all(root).map_err(err)?;
     let temp=root.join(format!(".{id}.partial"));fs::create_dir(&temp).map_err(err)?;
-    let result=(||{for(n,b)in files{fs::write(temp.join(n),b)?;}fs::rename(&temp,root.join(&id))})();
+    let result=(||{
+        for(n,b)in files{fs::write(temp.join(n),b)?;}
+        crate::mobile::publish_dir(&temp,&root.join(&id))
+    })();
     if result.is_err(){let _=fs::remove_dir_all(&temp);}
     result.map(|()|id).map_err(err)
 }
@@ -131,42 +134,14 @@ fn local(dir:&Path,n:&str)->Result<Option<Vec<u8>>,String>{
     }
 }
 pub fn remove(id:&str)->Result<(),String>{fs::remove_dir_all(directory(id)?).map_err(err)}
-fn mobile_skin_file(path:&Path)->bool{
-    path.is_file()&&path.extension().and_then(|e|e.to_str()).is_some_and(|e|{
-        matches!(e.to_ascii_lowercase().as_str(),"zip"|"respack"|"phira")
-    })
+pub const PACK_EXTENSIONS:&[&str]=&["zip","respack","phira"];
+
+pub fn mobile_skin_files()->Vec<PathBuf>{
+    crate::mobile::inbox::files(crate::mobile::inbox::SKINS, |path|
+        path.extension().and_then(|e|e.to_str())
+            .is_some_and(|e|PACK_EXTENSIONS.iter().any(|ext|e.eq_ignore_ascii_case(ext))))
 }
-/// Mobile builds use the same app-folder convention as AssetsPack: place the
-/// file in the writable data directory (or the iOS Documents folder) and tap
-/// Import. Exact `SkinPack.*` names win over versioned duplicates.
-pub fn mobile_skin_pack()->Result<Option<PathBuf>,String>{
-    let roots=vec![std::env::current_dir().map_err(err)?];
-    #[cfg(target_os="ios")]
-    let roots={
-        let mut roots=roots;
-        if let Some(parent)=roots[0].parent()&&parent.ends_with("Documents"){roots.push(parent.to_path_buf());}
-        roots
-    };
-    let mut exact=Vec::new();
-    let mut versioned=Vec::new();
-    for root in roots{
-        let Ok(entries)=fs::read_dir(&root) else{continue;};
-        for entry in entries.flatten(){
-            let path=entry.path();
-            if !mobile_skin_file(&path){continue;}
-            let name=path.file_stem().and_then(|s|s.to_str()).unwrap_or("");
-            if name.eq_ignore_ascii_case("SkinPack"){exact.push(path);}
-            else if name.starts_with("OpPhilon-Skin-")||name.starts_with("SkinPack-"){
-                versioned.push(path);
-            }
-        }
-    }
-    exact.sort();
-    versioned.sort();
-    if let Some(path)=exact.into_iter().next(){return Ok(Some(path));}
-    if versioned.len()>1{return Err("发现多个材质包，请将需要的文件重命名为 SkinPack.zip".into());}
-    Ok(versioned.into_iter().next())
-}
+
 pub fn installed()->Vec<(String,Info)>{
     let mut out=Vec::new();
     if let Ok(entries)=fs::read_dir(ROOT){for e in entries.flatten(){

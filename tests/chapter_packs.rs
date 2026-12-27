@@ -9,7 +9,11 @@ fn install_chapters_out_of_order_and_load_every_chart(){
     let directory = project.join("dist/AssetsPacks");
     let mut packs: Vec<_> = fs::read_dir(&directory).unwrap().flatten().map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|ext|ext=="zip")).collect();
-    let base = packs.remove(packs.iter().position(|p|p.file_name().unwrap().to_string_lossy().contains("-Base-")).unwrap());
+    let base = packs.remove(packs.iter().position(|p|{
+        let mut archive=zip::ZipArchive::new(fs::File::open(p).unwrap()).unwrap();
+        let info:serde_json::Value=serde_json::from_reader(archive.by_name("assetspack.json").unwrap()).unwrap();
+        info["kind"]=="base"
+    }).expect("missing split base ZIP"));
     packs.sort_by_key(|p|std::cmp::Reverse(p.file_name().unwrap().to_owned()));
     let keep = env::var_os("OPPHILON_PACK_TEST_DIR");
     let root = keep.as_ref().map(PathBuf::from).unwrap_or_else(||env::temp_dir()

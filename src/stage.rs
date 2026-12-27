@@ -39,9 +39,9 @@ impl App{
             self.event_return=Songs;
             let name=self.db.songs[self.lib.song].id.split('.').next().unwrap_or_default();
             match name{
-                "Spasmodic"=>{self.go(Event(14));return;}
-                "Igallta"=>{self.go(Event(15));return;}
-                "Rrharil"|"ChronosCollapseLaCampanella"=>{self.go(Movie(18));return;}
+                "Spasmodic"=>{self.start_replay(14);return;}
+                "Igallta"=>{self.start_replay(15);return;}
+                "Rrharil"|"ChronosCollapseLaCampanella"=>{self.start_replay(18);return;}
                 _=>{}
             }
         }
@@ -229,6 +229,8 @@ impl App{
         }
         let mut output=camera();
         let b=bounds();
+        let brightness=1.-self.cfg.dim.clamp(0.,1.);
+        let art=play_area::draw_margins(s.backdrop(d),brightness);
         if self.cfg.low_res {
             let (rw,rh)=if b.w/b.h>=W/H {((450.*b.w/b.h).round() as u32,450)}
                 else{(800,(800.*b.h/b.w).round() as u32)};
@@ -244,8 +246,7 @@ impl App{
         }
         // Dim the RGB in the backdrop draw itself. A translucent black
         // overlay would also reduce the alpha of the low-resolution target.
-        let brightness=1.-self.cfg.dim.clamp(0.,1.);
-        full_image(s.backdrop(d),Color::new(brightness,brightness,brightness,1.));
+        image(s.backdrop(d),art.x,art.y,art.w,art.h,Color::new(brightness,brightness,brightness,1.));
         play.set_visual_options(self.cfg.highlight,self.cfg.fc_indicator);
         play.draw_with_effects(time,self.cfg.scale,self.cfg.fx.then_some(self.cfg.hit_style));
         if self.cfg.low_res && let Some(rt)=self.stage.buffer.as_ref(){

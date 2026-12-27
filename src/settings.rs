@@ -317,6 +317,7 @@ impl App{
         let p=&mut self.cfg;
         let captured=self.settings.handle;
         let mut toggled=false;
+        let mut edit_area=false;
         clip_rows(135.,layout.bottom(),||{
             for (i,y) in Y_POS.iter().enumerate(){
                 let y=y-scroll;
@@ -324,11 +325,21 @@ impl App{
                     render_slider(p,i,y,captured==Some(i),layout);
                 }
             }
+            let y=Y_POS[1]-scroll;
+            if layout.visible(y-63.) && captured!=Some(1){
+                let track=layout.track(y);
+                let button=track.row(y-87.,48.).col(track.w-180.,180.);
+                button.fill(if button.hover(){CYAN_LIGHT}else{WHITE});
+                button.caption("谱面安全区",22.,INK);
+                edit_area=self.settings.tab_from.is_none() && captured.is_none()
+                    && activated(|p|layout.visible(p.y)&&button.contains(p));
+            }
             toggled|=switch_at("开启打击音效",759.5-scroll,&mut p.hit_enabled,layout);
             toggled|=switch_at("开启多押辅助",1426.-scroll,&mut p.highlight,layout);
             toggled|=switch_at("开启FC/AP指示器",1551.-scroll,&mut p.fc_indicator,layout);
             toggled|=switch_at("低分辨率模式",1676.-scroll,&mut p.low_res,layout);
         });
+        if edit_area{self.open_safe_area();return;}
         if toggled{self.audio.fx("Tap1",fx);}
         if released()||!down(){self.settings.handle=None;}
         let line=layout.height*0.8;

@@ -330,7 +330,7 @@ impl Depot {
         let record=Installed{entry,audio,format:format.into(),notes,start,end,offset,speed_170,local_key};
         save("manifest.json",&serde_json::to_vec_pretty(&record).map_err(|_|"无法写入谱面索引")?)?;
         if !progress(Progress::Preparing){return Err("已取消下载".into());}
-        fs::rename(&work.0,&dest).map_err(|_|"无法安装谱面，目标目录已存在或正被占用")?;
+        crate::mobile::publish_dir(&work.0,&dest).map_err(|e|format!("无法安装谱面  {e}"))?;
         record.song(&dest).ok_or_else(||"安装后的谱面文件不完整".into())
     }
 }

@@ -168,9 +168,10 @@ impl Data {
             licenses:fs::read_to_string("assets/licenses.txt").unwrap_or_default()})
     }
 
-    pub fn find(&self,id:&str)->usize{
-        self.songs.iter().position(|s|s.id.split('.').next()==Some(id)).unwrap_or_default()
+    pub fn song_index(&self,id:&str)->Option<usize>{
+        self.songs.iter().position(|s|s.id.split('.').next()==Some(id))
     }
+    pub fn find(&self,id:&str)->usize{self.song_index(id).unwrap_or_default()}
     pub fn phira(&self)->usize{
         self.chapters.iter().position(|c|c.image==crate::phira::CHAPTER).expect("Phira chapter")
     }
@@ -205,6 +206,7 @@ pub struct Profile{
     pub hit_style:crate::play::HitStyle,
     pub skin:Option<String>,
     pub font:String,
+    pub play_area:crate::ui::play_area::PlayArea,
     pub buffer:u32,pub chapter:usize,pub last_song:usize,pub difficulty:String,pub plays:u32,
     pub chapter_image:String,pub last_song_id:String,pub background_id:String,
     pub records:BTreeMap<String,Stats>,pub challenge:u32,pub challenge_level:u32,
@@ -217,6 +219,7 @@ impl Default for Profile {
         Self{name:"Pigeon".into(),bio:"".into(),avatar:30,background:0,splash:4,music:0.6,effects:0.6,hits:0.7,
             offset:0.,scale:1.,dim:0.59,fx:true,show_acc:false,show_info:true,mirror:false,buffer:0,
             hit_style:Default::default(),skin:None,font:crate::typeface::NOTO.into(),
+            play_area:Default::default(),
             chapter:0,last_song:143,difficulty:"IN".into(),plays:0,records:BTreeMap::new(),challenge:0,challenge_level:0,
             chapter_image:String::new(),last_song_id:String::new(),background_id:String::new(),
             order:0,reverse:false,hit_enabled:true,highlight:true,fc_indicator:true,low_res:false,
@@ -231,6 +234,7 @@ impl Profile {
             .unwrap_or_else(||me.background.min(data.local_song_count().saturating_sub(1)));
         me.restore_selection(data);
         me.splash=me.splash.clamp(2,4);
+        me.play_area=me.play_area.normalized();
         me
     }
     pub(crate) fn restore_selection(&mut self,data:&Data){

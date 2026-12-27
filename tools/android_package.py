@@ -40,13 +40,11 @@ def prepare(metadata, out, compile_sdk):
     init = 'view = new QuadSurface(this);'
     if activity.count(init) != 1:
         raise ValueError('Could not locate the Miniquad surface constructor')
+    # Window-inset listeners need a live surface and must be in place before
+    # setContentView attaches it and dispatches the initial window insets.
     activity = activity.replace(init, 'if (QuadNative.init(getApplicationContext()) != 0) {\n'
                                 '            throw new IllegalStateException("Miniquad JNI initialization failed");\n'
-                                '        }\n        ' + init)
-    on_create = 'super.onCreate(savedInstanceState);'
-    if activity.count(on_create) != 1:
-        raise ValueError('Could not locate the Miniquad Activity onCreate')
-    activity = activity.replace(on_create, on_create + '\n        MobileUi.bind(this);')
+                                '        }\n        ' + init + '\n        MobileUi.bind(this, view);')
     body_marker = '    //% MAIN_ACTIVITY_BODY'
     if activity.count(body_marker) != 1:
         raise ValueError('Could not locate the Miniquad Activity body marker')
@@ -55,6 +53,7 @@ def prepare(metadata, out, compile_sdk):
         MobileUi.openInput(title, initial, maxLength, multiline);
     }
     public int mobileTakeInputState() { return MobileUi.takeInputState(); }
+    public long mobileSafeInsets() { return MobileUi.safeInsets(); }
     public String mobileTakeInputText() { return MobileUi.takeInputText(); }
     public boolean mobileInputOpen() { return MobileUi.isInputOpen(); }
     public void mobileCloseInput() { MobileUi.closeInput(); }''')
@@ -71,6 +70,7 @@ def prepare(metadata, out, compile_sdk):
     manifest = xml.Element('manifest', {'package': android['package'],
                            **attrs(versionCode=android['version_code'], versionName=ids[root['id']]['version'])})
     xml.SubElement(manifest, 'uses-sdk', attrs(minSdkVersion=min_sdk, targetSdkVersion=target_sdk))
+    xml.SubElement(manifest, 'uses-permission', attrs(name='android.permission.INTERNET'))
     xml.SubElement(manifest, 'uses-feature', attrs(glEsVersion='0x00020000', required='true'))
     app = xml.SubElement(manifest, 'application', attrs(label=android['application']['label'],
                         theme='@android:style/Theme.Material.NoActionBar.Fullscreen', extractNativeLibs='true'))

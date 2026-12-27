@@ -141,6 +141,37 @@ impl App{
         log("PASS fixed selection / order / difficulty / mirror / artwork and list swipes / random");
     }
 
+    async fn check_area_editor(&mut self){
+        use ui::play_area::{Aspect,PlayArea};
+        let old=self.cfg.play_area;
+        let note_scale=self.cfg.scale;
+        self.tap(730.,384.).await;self.expect(SafeArea);
+        self.tap(1475.,183.).await;
+        assert_ne!(self.area.draft.system,old.system);
+        self.tap(58.,55.).await;self.expect(Settings);
+        assert_eq!(self.cfg.play_area,old);
+        self.tap(730.,384.).await;self.expect(SafeArea);
+        self.tap(1236.,268.).await;
+        assert_eq!(self.area.draft.aspect,Aspect::Wide);
+        self.swipe(vec2(62.,422.),vec2(125.,422.)).await;
+        self.swipe(vec2(485.,642.),vec2(485.,611.)).await;
+        self.swipe(vec2(1385.,353.),vec2(1284.,353.)).await;
+        let area=self.area.draft;
+        assert_eq!(area.margins,[8.,0.,0.,7.]);
+        assert!((84.0..=85.5).contains(&area.scale));
+        assert_eq!(self.cfg.play_area,old);
+        self.tap(1266.,784.).await;self.expect(Settings);
+        assert_eq!(self.cfg.play_area,area);
+        assert_eq!(self.cfg.scale,note_scale);
+        self.tap(730.,384.).await;self.expect(SafeArea);
+        assert_eq!(self.area.draft,area);
+        self.tap(1008.,784.).await;
+        assert_eq!(self.area.draft,PlayArea::default());
+        self.tap(58.,55.).await;self.expect(Settings);
+        assert_eq!(self.cfg.play_area,area);
+        log("PASS safe area / system / aspect / edge drags / scale / apply / reset / cancel");
+    }
+
     async fn check_settings(&mut self){
         let song=self.lib.song;
         self.tap(718.,52.).await;self.finish_transition(Settings).await;
@@ -157,6 +188,7 @@ impl App{
         self.tap(837.,238.).await;assert_eq!(self.cfg.offset,off+1.);
         assert!(self.settings.calibration_marks.is_empty());
         self.tap(265.,238.).await;assert_eq!(self.cfg.offset,off);
+        self.check_area_editor().await;
         self.swipe(vec2(440.,445.),vec2(636.,445.)).await;
         assert!(self.cfg.scale>1.1);
         assert_eq!(self.settings.options.pos,0.);
@@ -220,6 +252,12 @@ impl App{
         self.cfg.low_res=true;
         self.tap(1507.,779.).await;self.expect(Ready);
         self.wait_for_play().await;
+        let frame=play_area::current().expect("active gameplay viewport");
+        assert!(frame.inset());
+        assert_eq!(camera().viewport,Some(frame.gpu_viewport()));
+        let physical=camera().world_to_screen(vec2(46.,54.));
+        assert!(point(physical.x,physical.y).distance(vec2(46.,54.))<0.01);
+        assert!(!bounds().contains(point(0.,0.)));
         self.stage.time=24.;
         self.inspect(0.4).await;
         self.gallery=true;
@@ -229,11 +267,19 @@ impl App{
         self.draw();
         get_screen_data().export_png("target/ref/before-pause.png");
         next_frame().await;
+        self.cfg.low_res=false;
+        clear_background(BLACK);
+        begin_pointer(motion::idle_position(),false,false,false);
+        self.draw();
+        get_screen_data().export_png("target/ref/full-resolution.png");
+        next_frame().await;
+        self.cfg.low_res=true;
         self.tap(46.,54.).await;self.expect(Game);
         self.tap(46.,54.).await;self.expect(Pause);
         let at=self.stage.time;
         self.inspect(0.8).await;assert_eq!(self.stage.time,at);
         assert!(self.stage.frozen.is_some());
+        assert_eq!(camera().viewport,Some(frame.gpu_viewport()));
         clear_background(BLACK);begin_pointer(motion::idle_position(),false,false,false);
         self.draw();
         get_screen_data().export_png("target/ref/after-pause.png");
@@ -243,13 +289,17 @@ impl App{
         self.inspect(2.9).await;self.expect(Countdown);
         assert_eq!(self.stage.time,at);
         self.inspect(3.1).await;self.expect(Game);
+        assert_eq!(camera().viewport,Some(frame.gpu_viewport()));
         self.complete_auto().await;
         self.expect(Results);
+        assert!(play_area::current().is_none());
         assert_eq!(self.cfg.plays,0);
         assert!(self.cfg.records.is_empty());
         self.tap(58.,55.).await;self.expect(Ready);
         self.cfg.low_res=false;
+        self.cfg.play_area=Default::default();
         self.wait_for_play().await;
+        assert!(!play_area::current().unwrap().inset());
         assert_eq!(self.stage.time,0.);
         self.complete_auto().await;
         self.tap(1540.,849.).await;self.finish_transition(Songs).await;
