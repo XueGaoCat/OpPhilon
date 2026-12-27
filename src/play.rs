@@ -149,6 +149,14 @@ pub struct Play {
     effects: Vec<Effect>,
 }
 
+/// Scroll normal with the aspect-scaled magnitude but kept perpendicular to
+/// the scaled judge line. Using the affine-transformed direction itself made
+/// rotated notes move diagonally relative to their sprites on tall windows.
+fn scaled_scroll_normal(axis: Vec2, original_normal: Vec2, scale: Vec2) -> Vec2 {
+    let length = vec2(original_normal.x * scale.x, original_normal.y * scale.y).length();
+    vec2(axis.y, -axis.x).normalize_or_zero() * length
+}
+
 impl Play {
     pub fn new(data: &[u8]) -> Result<Self, String> {
         Self::with_options(data,0.,false)
@@ -273,7 +281,7 @@ impl Play {
                 p.origin.y=450.+(p.origin.y-450.)*scale.y;
                 p.axis.x*=scale.x;
                 p.axis.y*=scale.y;
-                p.normal=vec2(normal.x*scale.x,normal.y*scale.y);
+                p.normal=scaled_scroll_normal(p.axis,normal,scale);
                 p.angle=p.axis.y.atan2(p.axis.x);
             }
         }
@@ -419,6 +427,18 @@ mod tests {
         let pose=p.poses(0.)[0];
         assert!((pose.normal-vec2(0.,-4./3.)).length()<1e-5,"{:?}",pose.normal);
         crate::ui::set_test_canvas(Some(Rect{x:0.,y:0.,w:1600.,h:900.}));
+    }
+
+    #[test]
+    fn tall_rotated_note_keeps_perpendicular_scroll() {
+        let original = Vec2::from_angle(0.6);
+        let scale = vec2(1., 4. / 3.);
+        let axis = vec2(original.x * scale.x, original.y * scale.y);
+        let original_normal = vec2(original.y, -original.x);
+        let normal = scaled_scroll_normal(axis, original_normal, scale);
+        assert!(normal.dot(axis).abs() < 1e-5, "{normal:?} {axis:?}");
+        let expected = vec2(original_normal.x * scale.x, original_normal.y * scale.y).length();
+        assert!((normal.length() - expected).abs() < 1e-5);
     }
 
     #[test]

@@ -445,9 +445,10 @@ pub(super) struct Line {
 pub(super) struct Pose {
     pub origin: Vec2,
     pub axis: Vec2,
-    /// Scroll direction for notes. This is the original line normal after the
-    /// same aspect-ratio transform as `axis`; deriving it from the stretched
-    /// `axis` with a 90-degree rotation used the wrong length (and direction).
+    /// Scroll direction for notes. It stays perpendicular to the scaled
+    /// `axis`, but its length is the original normal transformed by the same
+    /// aspect-ratio scale, so tall-screen flow speed stays correct without
+    /// moving rotated notes diagonally relative to their sprites.
     pub normal: Vec2,
     pub angle: f32,
     pub alpha: f32,
