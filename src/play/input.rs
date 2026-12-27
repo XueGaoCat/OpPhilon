@@ -6,7 +6,7 @@ use std::collections::{HashMap,HashSet};
 pub(super) const PERFECT: f32 = 0.080;
 pub(super) const GOOD: f32 = 0.160;
 pub(super) const BAD: f32 = 0.200;
-const RADIUS: f32 = 1600. * 0.118125;
+const RADIUS: f32 = 1600. * 0.118125 * 2.;
 
 /// Distance along the judge line's lane. On tall windows the pose axis is
 /// stretched to fill the viewport, so use its direction for hit testing.

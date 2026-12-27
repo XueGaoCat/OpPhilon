@@ -434,6 +434,15 @@ mod tests {
     }
 
     #[test]
+    fn doubled_note_width_accepts_wider_hit(){
+        let mut p=Play::new(FIXTURE).unwrap();
+        let mut finger=Contact{pressed:true,position:Some(vec2(1280.,0.)),..Default::default()};
+        let sounds=p.advance(0.89,false,std::slice::from_mut(&mut finger));
+        assert_eq!(sounds,vec![0]);
+        assert_eq!(p.stats().early,1);
+    }
+
+    #[test]
     fn grades_and_input(){
         let mut p=Play::new(FIXTURE).unwrap();
         let mut finger=Contact{pressed:true,position:Some(vec2(980.,0.)),..Default::default()};
@@ -473,7 +482,7 @@ mod tests {
     fn mirror_and_offsets(){
         let mut p=Play::new(FIXTURE).unwrap();
         p.set_mirror(true);
-        let wrong=Contact{position:Some(vec2(980.,400.)),pressed:true,..Default::default()};
+        let wrong=Contact{position:Some(vec2(200.,400.)),pressed:true,..Default::default()};
         assert!(p.advance(0.99,false,&mut [wrong]).is_empty());
         let right=Contact{position:Some(vec2(620.,400.)),pressed:true,..Default::default()};
         assert_eq!(p.advance(1.,false,&mut [right]),[0]);
