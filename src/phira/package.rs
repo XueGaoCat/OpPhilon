@@ -15,7 +15,7 @@ const ART:&[&str]=&["png","jpg","jpeg","webp"];
 const CHART:&[&str]=&["json","pec","pgr","rpe","pbc"];
 static SEQUENCE:AtomicU64=AtomicU64::new(1);
 
-pub(super) fn picture(bytes:&[u8])->Result<DynamicImage,String>{
+pub(crate) fn picture(bytes:&[u8])->Result<DynamicImage,String>{
     let mut reader=ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|_|"无法识别曲绘")?;
     let mut limits=image::Limits::default();
     limits.max_image_width=Some(8192);
@@ -286,7 +286,11 @@ impl Depot {
         let file=File::create(&temp).map_err(|_|"不能写入下载目录")?;
         http::transfer(input,file,total,&mut progress)?;
         if !progress(Progress::Checking){return Err("已取消下载".into());}
-        self.finish(&temp,work,Some(entry),&mut progress)
+        self.finish(&temp,work,Some(entry),false,&mut progress)
+    }
+    // The largest chapter charts exceed the ordinary community import limit.
+    pub(crate) fn import_room_pack(&self,path:&Path)->Result<Song,String>{
+        self.finish(path,self.staging()?,None,true,&mut |_|true)
     }
     fn staging(&self)->Result<Staging,String>{
         fs::create_dir_all(&self.0).map_err(|e|format!("无法创建谱面目录 {}: {e}",self.0.display()))?;
@@ -294,15 +298,15 @@ impl Depot {
         fs::create_dir(&path).map_err(|_|"无法创建谱面临时目录")?;
         Ok(Staging(path))
     }
-    fn finish(&self,source:&Path,work:Staging,remote:Option<Entry>,progress:&mut impl FnMut(Progress)->bool)->Result<Song,String>{
+    fn finish(&self,source:&Path,work:Staging,remote:Option<Entry>,room_pack:bool,progress:&mut impl FnMut(Progress)->bool)->Result<Song,String>{
         let mut zip=ZipArchive::new(File::open(source).map_err(|_|"无法读取谱面文件")?)
             .map_err(|_|"这不是有效的 PEZ 或 ZIP 谱面包")?;
         let mut files=Files::open(&mut zip)?;
         let mut info=files.info(&mut zip)?;
         let (chart_idx,chart_name)=files.pick(&info.chart,CHART,"谱面")?;
         if ext(&chart_name)=="pbc"{return Err("此谱面使用 PBC 二进制格式，暂不支持".into());}
-        let buf=read_member(&mut zip,chart_idx,40*MIB)?;
-        if remote.is_none(){info.include_rpe(&buf);}
+        let buf=read_member(&mut zip,chart_idx,if room_pack{80*MIB}else{40*MIB})?;
+        if remote.is_none()&&!room_pack{info.include_rpe(&buf);}
         let (audio_idx,audio_name)=files.pick(&info.music,MUSIC,"音频")?;
         let cover_idx=if remote.is_none()&&!files.list.iter().any(|(_,path)|ART.contains(&ext(path).as_str())){
             None

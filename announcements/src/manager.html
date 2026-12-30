@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpPhilon 公告管理</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121923;color:#f5f7fa;font:16px/1.5 "Microsoft YaHei",sans-serif}
+main{max-width:1100px;margin:auto;padding:5vh 5vw}
+header,footer{display:flex;align-items:center;gap:16px;justify-content:space-between}
+h1{font-size:28px;letter-spacing:1px;font-weight:500}
+button,input,textarea{font:inherit;color:inherit;border:0}
+button{background:#293340;padding:10px 22px;cursor:pointer;transform:skew(-15deg)}
+button span{display:block;transform:skew(15deg)}
+button:hover,button:focus-visible{background:#394b61}
+button:disabled{opacity:.5;cursor:wait}
+section{display:grid;grid-template-columns: minmax(190px,1fr) 2.25fr;gap:28px;margin-top:20px}
+nav{max-height:68vh;overflow:auto}
+nav button{display:block;width:100%;text-align:left;transform:none;background:#1b2531;padding:14px 18px;overflow-wrap:anywhere}
+nav button[aria-current=true]{background:#f5f7fa;color:#151b21;border-left:5px solid #58bdff}
+small{display:block;color:#8b9eb4;letter-spacing:1px;margin-top:6px}
+label{display:block;margin:0 0 18px}
+textarea,input{display:block;width:100%;padding:14px;background:#0b111a;margin-top:8px;outline-color:#69c1ff}
+textarea{resize:vertical;min-height:240px;height:44vh;line-height:1.7}
+#publish{background:#f5f7fa;color:#151b21}
+#withdraw{color:#ffb6aa}
+#status{color:#83caff;overflow-wrap:anywhere}
+@media(max-width:680px){section{display:block}nav{max-height:28vh;margin-bottom:18px}button{padding:9px 12px}}
+</style>
+<main>
+<header><h1>OpPhilon 公告管理</h1><button id="create"><span>新建公告</span></button></header>
+<section>
+<nav aria-label="已发布公告"></nav>
+<form>
+<label>标题<input id="title" required maxlength="80" placeholder="公告标题"></label>
+<label>正文 · Markdown<textarea id="body" required placeholder="## 更新内容&#10;&#10;- 新增功能&#10;- [查看详情](https://example.com)"></textarea></label>
+<footer><button type="button" hidden id="withdraw"><span>撤回</span></button>
+<output id="status" role="status"></output>
+<button id="publish"><span>发布公告</span></button></footer>
+</form>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const form = document.querySelector('form'), list = document.querySelector('nav');
+const title = byId('title'), body = byId('body'), status = byId('status');
+const publish = byId('publish'), withdraw = byId('withdraw'), create = byId('create');
+let feed, selected = null, dirty = false, busy = false;
+function select(item) {
+    selected = item?.id ?? null;
+    title.value = item?.title ?? '';
+    body.value = item?.markdown ?? '';
+    withdraw.hidden = selected === null;
+    publish.firstChild.textContent = item ? '保存修改' : '发布公告';
+    dirty = false;
+    list.replaceChildren();
+    if (!feed.items.length) list.textContent = '暂无公告';
+    for (const row of feed.items) {
+        const button = document.createElement('button');
+        button.textContent = row.title;
+        button.setAttribute('aria-current', row.id === selected);
+        const date = document.createElement('small');
+        date.textContent = row.date;
+        button.append(date);
+        button.onclick = () => changeSelection(row);
+        list.append(button);
+    }
+}
+function changeSelection(item) {
+    if (busy || (dirty && !confirm('放弃未保存的修改？'))) return;
+    status.textContent = '';
+    select(item);
+}
+async function request(change) {
+    if (busy) return;
+    busy = true;
+    for (const el of [title, body, publish, withdraw, create]) el.disabled = true;
+    try {
+        const response = await fetch('data', change ? {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({revision:feed.revision, ...change})
+        } : {cache:'no-store'});
+        if (!response.ok) throw Error(await response.text());
+        feed = await response.json();
+        if (change?.action === 'publish') {
+            select(feed.items.find(x => x.id === selected) ?? feed.items[0]);
+            status.textContent = '已发布';
+        } else {
+            select(null);
+            status.textContent = change ? '已撤回' : '';
+        }
+    } catch (e) {
+        status.textContent = e.message || '连接失败';
+    } finally {
+        busy = false;
+        for (const el of [title, body, publish, withdraw, create]) el.disabled = !feed;
+    }
+}
+create.onclick = () => changeSelection(null);
+form.oninput = () => { dirty = true; status.textContent = ''; };
+form.onsubmit = e => {
+    e.preventDefault();
+    request({action:'publish', id:selected, title:title.value, markdown:body.value});
+};
+withdraw.onclick = () => {
+    if (confirm('撤回这条公告？')) request({action:'withdraw', id:selected});
+};
+window.onbeforeunload = e => { if (dirty) e.preventDefault(); };
+request();
+</script>
+</html>

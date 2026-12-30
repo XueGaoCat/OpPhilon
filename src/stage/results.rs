@@ -237,7 +237,7 @@ impl App {
 
     pub fn results(&mut self) {
         let (i, d) = self.stage.current;
-        let s = &self.db.songs[i];
+        let s = self.stage.room_song.as_ref().unwrap_or(&self.db.songs[i]);
         let stats = self.stage.results.last().copied().unwrap_or_default();
         let t = self.page_time;
         let b = bounds();
@@ -250,10 +250,17 @@ impl App {
             p.fill(a(BLACK, 128. / 255.));
         }
         cover_card(layout, s, d, self.cfg.mirror && !self.stage.tutorial, self.stage.branch);
-        let ranked = !self.stage.auto && !self.stage.tutorial && self.stage.event.is_none() && self.rehearsal.is_none();
+        let ranked = !self.stage.auto && !self.stage.tutorial && self.stage.event.is_none() && self.rehearsal.is_none() && self.stage.room_song.is_none();
         score_card(layout, stats, ranked.then_some(self.stage.best), t);
         breakdown(layout, stats, t);
         let u = layout.controls;
+        if self.stage.online {
+            if action_corner(b,u,t,false)||escape()||key(KeyCode::Enter){
+                self.sound("Tap1");
+                self.go(Online);
+            }
+            return;
+        }
         if action_corner(b, u, t, true) || key(KeyCode::R) {
             self.sound("Tap2");
             self.retry();

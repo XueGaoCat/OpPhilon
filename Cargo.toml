@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[workspace]
+members = ["room", "announcements"]
+default-members = ["."]
+resolver = "3"
+
 # Android packaging metadata, read by tools/android_package.py. The local
 # assets/ directory is not bundled: the game uses the Public AssetsPack flow.
 [package.metadata.android]
@@ -19,6 +24,14 @@ target_sdk_version = 34
 label = "OpPhilon"
 
 [dependencies]
+opphilon-announcements = { path = "announcements", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
+webbrowser = { version = "1.2.9", features = ["hardened"] }
+opphilon-room = { path = "room", default-features = false }
+futures-util = { version = "0.3", features = ["sink"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+sha2 = "0.10"
+tempfile = "3"
 macroquad = "0.4.16"
 ab_glyph = "0.2.33"
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "mp3", "mp4", "vorbis", "flac"] }
@@ -29,10 +42,12 @@ serde_yaml = "0.9.34"
 zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 # Native picker fallback on desktop. Windows also has the in-game browser.
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+opphilon-room = { path = "room", features = ["server"] }
 rfd = { version = "0.15.4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
@@ -43,6 +58,7 @@ jni = "0.22.4"
 ndk-context = "0.1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
+tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
 # Use the iOS trust store through Security.framework.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 objc2 = "0.6.4"

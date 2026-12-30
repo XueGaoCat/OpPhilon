@@ -6,6 +6,8 @@ mod results;
 
 #[derive(Default)]
 pub struct Stage {
+    pub online:bool,
+    pub room_song:Option<data::Song>,
     pub current:(usize,usize),
     pub branch:Option<usize>,
     pub course:Vec<(usize,usize)>,
@@ -35,10 +37,15 @@ impl Stage{
     fn course(&self)->bool{self.course.len()==3}
 }
 impl App{
+    pub(super) fn start_sound(&self){
+        self.sound("Tap7");
+        self.sound("Quit");
+    }
     pub fn begin_selection(&mut self){
         self.begin_branch(None);
     }
     pub(super) fn begin_branch(&mut self,branch:Option<usize>){
+        if self.multi.active(){self.offer_selection(branch);return;}
         if let Some(letter)=branch&&
             (self.lib.challenge||self.db.songs[self.lib.song].branch(self.lib.diff,letter).is_none()){return;}
         if self.lib.challenge&&self.lib.picks.len()!=3{return;}
@@ -59,7 +66,7 @@ impl App{
             self.stage.current=self.stage.course[0];
         }else{
             self.stage.current=(self.lib.song,self.lib.diff);
-            self.sound("Tap7");self.sound("Quit");
+            self.start_sound();
         }
         self.load_chart();
     }
@@ -131,10 +138,8 @@ impl App{
         let k=ease((t-0.08)*2.4);
         // Keep the selected row, level and artwork anchored during the hand-off.
         let x=if self.stage.course(){-830.*(1.-k)}else{0.};
-        let dim=0.433+0.33*(-(t-0.645).max(0.)/0.692).exp();
-        bg(&format!("~{}",s.backdrop(d)),dim);
+        start_backdrop(s.backdrop(d),t);
         let cb=bounds();
-        gradient(cb.x,bottom()-250.,cb.w,250.,0.,a(BLACK,0.),a(BLACK,0.56));
         let dx=exit_offset(t);
         library::draw_art(library::cover_panel().offset(dx,0.),s.art(d),self.cfg.mirror&&!self.stage.course()&&!self.stage.tutorial);
         library::draw_selection(s,d,vec2(x+dx,0.));
@@ -160,10 +165,7 @@ impl App{
         let tip=smooth((t-0.75)/1.95);
         if tip>0. { fit(&format!("Tip: {}",self.db.tips[self.intro_tip]),cb.x+84.+dx,bottom()-64.,25.,(cb.w-168.).clamp(400.,1135.),a(WHITE,tip)); }
         loading_tag(t,1.05,tip,dx);
-        if let Some(tex)=self.wipe.as_ref(){
-            tex.draw(wipe_boundary(t),1.);
-            if t>=0.55 {self.wipe=None;}
-        }
+        draw_start_wipe(&mut self.wipe,t);
         if t>4.43{
             draw_rectangle(cb.x,cb.y,cb.w,cb.h,a(BLACK,smooth((t-4.43)/0.37)));
         }
@@ -195,6 +197,7 @@ impl App{
         }
     }
     fn complete(&mut self,stats:Stats){
+        if self.stage.online{self.finish_online(Some(stats));return;}
         let (id,d)=self.stage.current;
         self.stage.results.push(stats);
         if self.stage.course(){
@@ -218,7 +221,7 @@ impl App{
 
     pub fn game(&mut self){
         let (id,d)=self.stage.current;
-        let s=&self.db.songs[id];
+        let s=self.stage.room_song.as_ref().unwrap_or(&self.db.songs[id]);
         let playing=self.scene==Game;
         if playing&&!self.gallery{
             // Track the decoder but interpolate its discrete buffer updates between frames.
@@ -299,16 +302,21 @@ impl App{
         // are added afterwards so they are never captured by it.
         play.draw_noise(&camera());
         play.draw_noise_touches();
+        let end_time=play.end_time();
+        if self.stage.online{self.online_hud(stat,b);}
         match self.scene{
             Game=>{
                 self.stage.frozen=None;
-                if self.stage.time>=self.stage.length && time>=play.end_time()-0.2 {self.complete(stat);return;}
+                if self.stage.time>=self.stage.length && time>=end_time-0.2 {self.complete(stat);return;}
                 let mut pause=key(KeyCode::Escape)||key(KeyCode::Space)||key(KeyCode::P);
                 if pressed()&&hover(left+8.,top+10.,100.,92.) {
                     pause|=get_time()-self.stage.last_tap<0.52;
                     self.stage.last_tap=get_time();
                 }
-                if pause{self.sound("Tap6");self.go(Pause);}
+                if pause{
+                    self.sound("Tap6");
+                    if self.stage.online{self.online_exit();}else{self.go(Pause);}
+                }
             }
             Pause=>{
                 let tex=self.stage.frozen.get_or_insert_with(freeze_frame);
@@ -403,6 +411,18 @@ fn measured(samples:&[f32],position:f32)->f32{
     };
     samples[i]+(samples[i+1]-samples[i])*smooth(t)
         +t*(1.-t)*((1.-t)*slope(i)-t*slope(i+1))
+}
+pub(super) fn start_backdrop(backdrop:&str,t:f32){
+    let dim=0.433+0.33*(-(t-0.645).max(0.)/0.692).exp();
+    bg(&format!("~{backdrop}"),dim);
+    let cb=bounds();
+    gradient(cb.x,bottom()-250.,cb.w,250.,0.,a(BLACK,0.),a(BLACK,0.56));
+}
+pub(super) fn draw_start_wipe(wipe:&mut Option<Snapshot>,t:f32){
+    if let Some(tex)=wipe.as_ref(){
+        tex.draw(wipe_boundary(t),1.);
+        if t>=0.55 {*wipe=None;}
+    }
 }
 fn wipe_boundary(t:f32)->f32{
     // Zero is the first moving frame, excluding the preceding list scroll.

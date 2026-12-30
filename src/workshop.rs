@@ -307,7 +307,8 @@ impl App{
         let back_pressed=back();
         if back_pressed {
             if b.focus{b.focus=false;b.select_all=false;b.search.clone_from(&b.query.text);return false;}
-            if b.from_songs{self.select_chapter(self.db.phira(),false);}else{self.go(Chapters);}
+            if self.multi.active()&&!b.from_songs{self.back_to_room();}
+            else if b.from_songs{self.select_chapter(self.db.phira(),false);}else{self.go(Chapters);}
             self.sound("Tap2");return true;
         }
         let count=self.db.chapters[self.db.phira()].members.len();
@@ -489,7 +490,7 @@ impl App{
                 let s=&self.db.songs[id];let c=&s.charts[0];
                 fit(&format!("已下载     /     {}    ·    {} Notes",c.format,c.notes),cover.left(755.),755.,21.,320.,WHITE);
                 chapters::play_triangle(action.cx()-86.,action.cy(),26.,2.9,INK);
-                center("进入选曲",action.cx()+21.,action.cy(),30.,INK);
+                center(if self.multi.active(){"联机选曲"}else{"进入选曲"},action.cx()+21.,action.cy(),30.,INK);
                 play=hot||action.clicked();
             }else{
                 download_symbol(action.cx()-84.,action.cy(),0.94,INK);

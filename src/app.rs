@@ -1,4 +1,6 @@
 use crate::{audio,data,play,ui,video};
+#[path = "announcements.rs"]
+pub(crate) mod announcements;
 #[path = "caps.rs"]
 mod caps;
 #[path = "chapters.rs"]
@@ -31,6 +33,8 @@ mod custom;
 mod stage;
 #[path = "workshop.rs"]
 mod workshop;
+#[path = "online/mod.rs"]
+mod online;
 
 use audio::Audio;
 use data::{Data,Profile,grade};
@@ -45,7 +49,7 @@ use std::{fs,path::Path};
 
 #[derive(Copy,Clone,PartialEq,Eq,Debug)]
 enum Scene {
-    Boot,Dsp,Splash(u8),Turn,Loading,Chapters,Songs,PhiraOnline,CourseStart,CourseEnd,
+    Boot,Dsp,Splash(u8),Turn,Loading,Chapters,Songs,PhiraOnline,Online,CourseStart,CourseEnd,
     Settings,SkinsPage,FontsPage,SafeArea,Fix,Ready,Game,Pause,Countdown,Results,Event(u8),Movie(u8),
     Credits,SaturnBoot,Saturn,Replay,Black,Menu,
     Ch8,Ch9,Ch9P2,Ch9Fake,Puzzle,Deduct,DeductEnd,DsIntro,
@@ -60,7 +64,9 @@ struct App {
     page_time:f32,
     toast:Option<(String,f64)>,
     lib:Library,
+    board:announcements::Board,
     workshop:workshop::Browser,
+    multi:online::Multiplayer,
     settings:Settings,
     skins:skins_ui::Skins,
     fonts:fonts_ui::FontMenu,
@@ -113,7 +119,7 @@ impl App {
         let mut audio=Audio::new(cfg.buffer, muted||temporary);
         if !audio.available() && cfg.buffer!=0 { audio.reopen(0); }
         let intro_tip=rand::gen_range(0,db.tips.len());
-        Self {db,cfg,rks,lib,audio,scene:Boot,entered:get_time(),page_time:0.,workshop:Default::default(),
+        Self {db,cfg,rks,lib,audio,scene:Boot,entered:get_time(),page_time:0.,board:Default::default(),workshop:Default::default(),multi:Default::default(),
             toast:font_error.map(|e|format!("已切回 Noto Sans SC。{e}"))
                 .or_else(||skin_error.map(|e|format!("已切回默认材质。{e}")))
                 .map(|text|(text,get_time()+10.)),skins:Default::default(),settings:Settings::default(),caps:caps::Caps::default(),stage:Stage::default(),saturn:saturn::Saturn::default(),
@@ -126,13 +132,14 @@ impl App {
     }
     fn try_save(&mut self)->std::io::Result<()>{
         if self.temporary||self.rehearsal.is_some() {return Ok(());}
-        self.cfg.chapter=self.lib.chapter;
-        self.cfg.last_song=self.lib.song;
-        self.cfg.chapter_image.clone_from(&self.db.chapters[self.lib.chapter].image);
-        self.cfg.last_song_id.clone_from(&self.db.songs[self.lib.song].id);
+        let lib=self.multi.library().unwrap_or(&self.lib);
+        self.cfg.chapter=lib.chapter;
+        self.cfg.last_song=lib.song;
+        self.cfg.chapter_image.clone_from(&self.db.chapters[lib.chapter].image);
+        self.cfg.last_song_id.clone_from(&self.db.songs[lib.song].id);
         self.cfg.background_id.clone_from(&self.db.songs[self.cfg.background].id);
-        self.cfg.order=self.lib.order;self.cfg.reverse=self.lib.reverse;
-        self.cfg.difficulty=self.db.songs[self.lib.song].charts[self.lib.diff].key_name().to_owned();
+        self.cfg.order=lib.order;self.cfg.reverse=lib.reverse;
+        self.cfg.difficulty=self.db.songs[lib.song].charts[lib.diff].key_name().to_owned();
         self.cfg.save()
     }
     fn notice(&mut self,s:impl Into<String>){self.toast=Some((s.into(),get_time()+3.));}
@@ -161,7 +168,7 @@ impl App {
             Game|Pause|Countdown=>Layout::Play,
             Turn if layout()==Layout::Play=>Layout::Wide,
             Turn=>layout(),
-            Songs|Chapters|Ready|CourseStart|Loading=>Layout::Center,
+            Songs|Chapters|Ready|CourseStart|Loading|Online=>Layout::Center,
             Settings=>Layout::Top,
             _=>Layout::Wide
         });
@@ -180,7 +187,7 @@ impl App {
                 self.lib.search.clear();
                 self.audio.bgm("ChapterSelect0");self.lib.challenge=false;self.lib.picks.clear();self.lib.detail=false;
                 self.lib.refresh_stats(&self.db,&self.cfg);
-                self.lib.banner=None;
+                self.board=Default::default();
             },
             Loading=>{
                 self.intro_tip=rand::gen_range(0,self.db.tips.len());
@@ -261,13 +268,16 @@ impl App {
         bar.clicked()||avatar.clicked()
     }
     fn draw(&mut self){
+        let before=self.scene;
+        self.poll_online();
+        if before!=self.scene{set_camera(&camera());}
         self.poll_install();
         if self.import_overlay(){return;}
         if self.local_import(){return;}
         let t=self.page_time;
         let drawn=self.scene;
         if key(KeyCode::F11){ self.full=!self.full;set_fullscreen(self.full); }
-        if key(KeyCode::F1) && !matches!(self.scene,Game|Pause|Countdown|Ready|CourseStart|Movie(_)) {
+        if key(KeyCode::F1) && !self.multi.active() && !matches!(self.scene,Game|Pause|Countdown|Ready|CourseStart|Movie(_)|Online) {
             self.go(if self.scene==Menu {Chapters}else{Menu});
         }
         self.audio.tick(&self.cfg,if matches!(self.scene,Game|Countdown|Pause|Movie(_)|Fix)||self.scene==Settings&&self.settings.calibrate{1.}else{0.42});
@@ -303,6 +313,7 @@ impl App {
                 if t>=3.33||t>0.28&&hit(){self.go(self.loading_to);}
             }
             Chapters=>self.chapters(),
+            Online=>self.online_screen(),
             PhiraOnline=>self.phira_online(),
             Songs=>self.songs(),
             Ready|CourseStart=>self.ready(),
@@ -419,6 +430,9 @@ fn conf()->Conf {
     let public=cfg!(feature="public")||args.iter().any(|a|matches!(a.split('=').next(),Some("--public"|"--data-dir"|"--import"|"--pack")))||!local_assets_near();
     let (window_width,window_height)=requested_window().unwrap_or((1280,if args.iter().any(|a|a=="--tablet"){958}else{720}));
     Conf{window_title:if public{"OpPhilon  /  4.1.0  ·  Public".into()}else{"OpPhilon  /  4.1.0  ·  Local".into()},window_width:window_width as i32,window_height:window_height as i32,
+        // On Windows the manifest requests native per-monitor pixels before
+        // the first window. Keep macroquad's extra logical DPI division off,
+        // so GL viewports, screenshots, pointer positions and clips all agree.
         window_resizable:true, high_dpi:false,sample_count:4,
         fullscreen:cfg!(target_os="android"),..Default::default()}
 }
@@ -481,12 +495,19 @@ async fn run_app(){
         }
     };
     rand::srand(if gallery||smoke{162}else{macroquad::miniquad::date::now().to_bits()});
-    let mut app=App::new(data,gallery,smoke||check_phira,mute);
+    let preview_online=args.iter().any(|arg|arg=="--online-preview");
+    let check_online=args.iter().any(|arg|arg=="--multiplayer-check");
+    let mut app=App::new(data,gallery,smoke||check_phira||preview_online||check_online,mute);
+    #[cfg(any(target_os="windows",target_os="linux",target_os="macos"))]
+    if check_online{app.check_multiplayer().await;return;}
     if check_phira{app.check_live_art().await;return;}
     if smoke{app.check_ui().await;return;}
     app.story_tools=args.iter().any(|s|s=="--story-tools");
+    if preview_online{app.online_preview().await;return;}
     if gallery { app.gallery().await;return; }
-    if args.iter().any(|arg|arg=="--noise"){
+    if args.iter().any(|arg|arg=="--multiplayer"){
+        app.open_multiplayer();
+    }else if args.iter().any(|arg|arg=="--noise"){
         if let Some(i)=app.db.songs.iter().position(|s|s.title=="ハテ"){
             let ch=app.db.chapters.iter().position(|c|c.image=="MainStory9"&&c.members.contains(&i)).unwrap_or(0);
             app.lib.chapter=ch;

@@ -2,11 +2,49 @@ use super::*;
 use chapters::play_triangle;
 use motion::COVER_HEIGHT;
 
-const ACTIVE_Y:f32=360.9;
-const TOOLBAR:Plate=Plate::top(221.5,8.33,665.,93.33);
-const INFO:Plate=Plate::top(688.45,649.1,698.4,65.83);
+pub(in crate::app) const ACTIVE_Y:f32=360.9;
+pub(in crate::app) const TOOLBAR:Plate=Plate::top(221.5,8.33,665.,93.33);
+pub(in crate::app) const INFO:Plate=Plate::top(688.45,649.1,698.4,65.83);
 const MIRROR:Plate=Plate::top(661.5,747.7,113.6,41.67);
 pub const fn cover_panel()->Plate{Plate::top(814.,182.6,698.2,COVER_HEIGHT)}
+
+/// Song and room selectors share the white hit strip and the smaller
+/// coloured marker. The space beside a marker is still tappable.
+pub(in crate::app) struct DifficultyStrip {
+    pub rail: Plate,
+    count:f32,
+    step:f32,
+}
+impl DifficultyStrip {
+    pub fn new(panel:Plate,count:f32)->Self{
+        let n=count.max(1.);
+        let width=if n<=2.{95.+(n-1.)*84.}
+            else if n<=3.{179.+(n-2.)*91.8}
+            else if n<=4.{270.8+(n-3.)*57.2}
+            // Server packs may also expose both Legacy difficulty variants.
+            else{(n*82.).min(492.)};
+        let step=if n<=3.{96.}else if n<=4.{96.+(83.25-96.)*(n-3.)}else{width/n};
+        Self{rail:panel.col(0.,width),count:n,step}
+    }
+    pub fn center_x(&self,i:f32)->f32{self.rail.cx()+(i-(self.count-1.)*0.5)*self.step}
+    pub fn hit_area(&self,i:usize,total:usize)->Plate{
+        let x=self.center_x(i as f32);
+        let left=if i==0{self.rail.x}else{x-self.step/2.};
+        let right=if i+1==total{self.rail.x+self.rail.w}else{x+self.step/2.};
+        Plate::new(left,self.rail.cy()-36.25,right-left,72.5)
+    }
+    fn marker(&self,index:f32)->Plate{
+        let w=68f32.min(self.step);
+        Plate::new(self.center_x(index)-w/2.,self.rail.cy()-36.25,w,72.5)
+    }
+    pub fn selected(&self,index:f32,value:&str,name:&str,color:Color){
+        let chip=self.marker(index);
+        chip.shadow(17.,0.64);
+        chip.fill(color);
+        middle(value,chip.cx(),chip.cy()-6.3,31.,(chip.w-16.).max(1.),WHITE);
+        middle(name,chip.cx(),chip.cy()+14.5,15.,(chip.w-8.).max(1.),WHITE);
+    }
+}
 
 pub fn rank(stats:Stats,x:f32,y:f32,size:f32){
     let name=match grade(stats){
@@ -20,18 +58,21 @@ fn level_text(c:&data::Chart)->String{
     if c.level==0.{"?".into()}else{(c.level as u32).to_string()}
 }
 pub fn draw_selection(song:&data::Song,d:usize,offset:Vec2){
+    let c=&song.charts[d];
+    draw_selection_label(&song.title,&song.composer,&level_text(c),&c.short_name().replace("_Error","?"),offset);
+}
+pub(in crate::app) fn draw_selection_label(title:&str,composer:&str,level:&str,difficulty:&str,offset:Vec2){
     let p=Plate::top(134.9,ACTIVE_Y-60.,585.,120.).offset(offset.x,offset.y);
     let chip=Plate::top(581.6,ACTIVE_Y-65.83,124.6,131.66).offset(offset.x,offset.y);
-    let c=&song.charts[d];
     p.fill(a(BLACK,0.57));
     let x=159.+offset.x;
     let y=ACTIVE_Y+offset.y;
-    trimmed(&song.title,x,y-15.,48.,382.,WHITE);
-    trimmed(&song.composer,x,y+31.5,24.,369.,WHITE);
+    trimmed(title,x,y-15.,48.,382.,WHITE);
+    trimmed(composer,x,y+31.5,24.,369.,WHITE);
     chip.shadow(15.,0.45);
     chip.fill(WHITE);
-    center(&level_text(c),chip.cx()+2.,y-8.,58.,INK);
-    middle(&c.short_name().replace("_Error","?"),chip.cx()+2.,y+28.,20.,98.,INK);
+    center(level,chip.cx()+2.,y-8.,58.,INK);
+    middle(difficulty,chip.cx()+2.,y+28.,20.,98.,INK);
 }
 pub fn draw_art(p:Plate,name:&str,mirror:bool){
     p.cover(name,WHITE);
@@ -53,7 +94,7 @@ fn draw_cover_slice(p:Plate,dy:f32,name:&str){
         indices:vec![0,1,2,0,2,3],texture:Some(t)});
 }
 
-fn labelled_arrow(x:f32,y:f32,down:bool){
+pub(in crate::app) fn labelled_arrow(x:f32,y:f32,down:bool){
     let sign=if down{1.}else{-1.};
     draw_line(x,y-8.*sign,x,y+9.*sign,1.7,WHITE);
     draw_line(x,y+9.*sign,x-5.,y+3.*sign,1.7,WHITE);
@@ -161,31 +202,23 @@ impl App{
         // The strip layout follows an animated count so that songs with a
         // different number of charts expand or collapse without a jump.
         let grow=self.lib.diff_count.pos.clamp(1.,4.);
-        let width_at=|k:f32| if k<=2.{95.+(k-1.)*84.}
-            else if k<=3.{179.+(k-2.)*91.8}
-            else{270.8+(k-3.)*57.2};
-        let step=if grow<=3.{96.}else{96.+(83.25-96.)*(grow-3.)};
-        let group=p.col(0.,width_at(grow));
+        let strip=DifficultyStrip::new(p,grow);
+        let group=strip.rail;
         p.fill(a(BLACK,0.29));
         group.fill(WHITE);
-        let slot=|i:f32|group.cx()+(i-(grow-1.)*0.5)*step;
         let mut change=None;
         let badge=self.lib.badge.pos.clamp(0.,(grow-1.).max(0.));
         for (i,chart) in s.charts.iter().take(n).enumerate(){
-            let x=slot(i as f32);
+            let x=strip.center_x(i as f32);
             let vis=(grow-i as f32).clamp(0.,1.);
             if vis<=0.01{continue;}
             center(&level_text(chart),x,group.cy()-6.3,31.,a(INK,vis));
             middle(&chart.difficulty,x,group.cy()+14.5,15.,69.,a(INK,vis));
-            let left=if i==0{group.x}else{x-step/2.};
-            let right=if i+1==n{group.x+group.w}else{x+step/2.};
-            let area=Plate::new(left,group.cy()-36.25,right-left,72.5);
-            if area.clicked(){change=Some(i);}
+            if strip.hit_area(i,n).clicked(){change=Some(i);}
         }
         if current<n{
             // The selected row and score update immediately. The moving badge
             // keeps its own label and interpolated level above the white strip.
-            let chip=Plate::new(slot(badge)-34.,group.cy()-36.25,68.,72.5);
             let prev=self.lib.previous_diff.and_then(|i|s.charts.get(i)).filter(|_|self.lib.badge.moving());
             let progress=self.lib.previous_diff.map(|i|1.-(current as f32-badge).abs()/(current.abs_diff(i).max(1) as f32))
                 .unwrap_or(1.).clamp(0.,1.);
@@ -195,10 +228,7 @@ impl App{
             let value=if let Some(k)=prev {
                 (k.level.floor()+(c.level.floor()-k.level.floor())*progress).round().to_string()
             }else{level_text(c)};
-            chip.shadow(17.,0.64);
-            chip.fill(color);
-            center(&value,chip.cx(),chip.cy()-6.3,31.,WHITE);
-            middle(&c.difficulty,chip.cx(),chip.cy()+14.5,15.,60.,WHITE);
+            strip.selected(badge,&value,&c.difficulty,color);
         }
         if !self.lib.challenge{
             let best=self.cfg.best(s,current);
@@ -225,6 +255,7 @@ impl App{
         if let Some(i)=change{self.change_diff(i);}
     }
     fn toolbar(&mut self,interactive:bool)->bool{
+        if self.multi.active(){return self.room_picker_toolbar(interactive);}
         let dy=top();
         // On tall windows the header moves up, but stays clear of the profile.
         let dx=0.;
@@ -372,9 +403,11 @@ impl App{
             MIRROR.caption("Mirror",20.,if self.cfg.mirror{INK}else{a(WHITE,0.82)});
             if MIRROR.clicked(){self.cfg.mirror=!self.cfg.mirror;}
             let auto=INFO.row(MIRROR.y,MIRROR.h).col(INFO.w-121.,121.);
-            auto.fill(if self.lib.auto{CYAN_LIGHT}else{a(BLACK,0.59)});
-            auto.caption("Auto",20.,if self.lib.auto{INK}else{a(WHITE,0.82)});
-            if auto.clicked(){self.lib.auto=!self.lib.auto;}
+            if !self.multi.active(){
+                auto.fill(if self.lib.auto{CYAN_LIGHT}else{a(BLACK,0.59)});
+                auto.caption("Auto",20.,if self.lib.auto{INK}else{a(WHITE,0.82)});
+                if auto.clicked(){self.lib.auto=!self.lib.auto;}
+            }
             if self.db.chapters[self.lib.chapter].community(){
                 let s=&self.db.songs[self.lib.song];
                 let c=&s.charts[self.lib.diff];
@@ -387,7 +420,9 @@ impl App{
         let right_edge=crate::ui::canvas_right();
         let play=Plate::top(right_edge-162.*scale,bottom()-182.7*scale,209.*scale,125.*scale);
         play.fill(a(WHITE,if enabled{if play.hover(){0.92}else{1.}}else{0.39}));
-        play_triangle(right_edge-93.*scale,play.cy(),53.*scale,3.8*scale,BLACK);
+        if self.multi.active(){
+            middle(self.room_pick_label(),right_edge-93.*scale,play.cy(),27.*scale,134.*scale,INK);
+        }else{play_triangle(right_edge-93.*scale,play.cy(),53.*scale,3.8*scale,BLACK);}
         if self.lib.auto{right("AUTOPLAY",right_edge-52.*scale,bottom()-27.*scale,22.*scale,WHITE);}
         if showing_detail && escape(){return;}
         if self.toolbar(!typing){return;}
@@ -397,5 +432,32 @@ impl App{
         let enter=key(KeyCode::Space)||key(KeyCode::Enter);
         if enabled && (play.clicked()||enter){self.begin_selection();}
         else if enter{self.add_pick();}
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+
+    #[test]
+    fn coloured_marker_is_narrower_than_its_touch_slot(){
+        for total in 1..=6 {
+            let strip=DifficultyStrip::new(INFO,total as f32);
+            for i in 0..total {
+                let marker=strip.marker(i as f32);
+                let area=strip.hit_area(i,total);
+                assert_eq!((marker.w,marker.h),(68.,72.5));
+                assert!(area.w>marker.w);
+                for dy in [1.,36.25,71.5]{
+                    let y=marker.y+dy;
+                    assert!(area.contains(vec2(marker.left(y)+1.,y)));
+                    assert!(area.contains(vec2(marker.left(y)+marker.w-1.,y)));
+                    if i>0{
+                        let prev=strip.hit_area(i-1,total);
+                        assert!((prev.left(y)+prev.w-area.left(y)).abs()<0.001);
+                    }
+                }
+            }
+        }
     }
 }

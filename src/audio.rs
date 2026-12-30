@@ -128,15 +128,18 @@ impl Audio {
         if let Err(e)=self.start(&local(name),true,None){eprintln!("{e}");}
     }
     pub fn start(&mut self,path:&str,looped:bool,range:Option<(f32,f32)>)->Result<f32,String>{
-        self.start_track(path,looped,range,false)
+        self.start_track(path,looped,range,false,false)
     }
     pub fn start_game(&mut self,path:&str,has_noise:bool)->Result<f32,String>{
-        self.start_track(path,false,None,has_noise)
+        self.start_track(path,false,None,has_noise,false)
+    }
+    pub fn prepare_game(&mut self,path:&str,has_noise:bool)->Result<f32,String>{
+        self.start_track(path,false,None,has_noise,true)
     }
     pub fn muffle(&self,active:bool){
         if let Some(contact)=&self.contact {contact.store(active,Ordering::Relaxed);}
     }
-    fn start_track(&mut self,path:&str,looped:bool,range:Option<(f32,f32)>,has_noise:bool)->Result<f32,String>{
+    fn start_track(&mut self,path:&str,looped:bool,range:Option<(f32,f32)>,has_noise:bool,paused:bool)->Result<f32,String>{
         self.stop();
         let path=resolve_audio(path);
         let mut dec=File::open(&path).map_err(|e|format!("无法读取音频 {path}  {e}"))
@@ -144,6 +147,7 @@ impl Audio {
         let length=dec.total_duration().unwrap_or_default().as_secs_f32();
         if let Some(out)=self.out.as_ref(){
             let player=Player::connect_new(out.mixer());
+            if paused{player.pause();}
             player.set_volume(self.gain);
             if let Some((start,end))=range.filter(|(s,e)|s>=&0. && *e>*s+0.1) {
                 dec.try_seek(Duration::from_secs_f32(start)).map_err(|e|format!("试听定位失败 {e}"))?;

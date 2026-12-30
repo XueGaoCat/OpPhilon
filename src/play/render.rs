@@ -33,7 +33,8 @@ thread_local! {
 
 pub(super) fn texture(name: &str) -> Option<Texture2D> {
     let data = std::fs::read(format!("assets/ui/{name}.png")).ok()?;
-    let image = Image::from_file_with_format(&data, None).ok()?;
+    let mut image = Image::from_file_with_format(&data, None).ok()?;
+    crate::skin::blend::prepare_rgba(&mut image.bytes);
     Some(Texture2D::from_image(&image))
 }
 
@@ -43,7 +44,9 @@ impl Skin {
         // note playable with a colored fallback if a sprite is unavailable.
         let block = |name, color| {
             texture(name).unwrap_or_else(|| {
-                Texture2D::from_image(&Image::gen_image_color(1, 1, color))
+                let mut pixel=Image::gen_image_color(1, 1, color);
+                crate::skin::blend::prepare_rgba(&mut pixel.bytes);
+                Texture2D::from_image(&pixel)
             })
         };
         let pair = |a, b, color| [block(a, color), block(b, color)];
@@ -101,12 +104,12 @@ impl Play {
             pack.draw_hit(pos(0),width,age%pack.info.hit_fx_duration,true,0.,72);
             });
         }else{
-            SKIN.with(|s|{
+            crate::skin::blend::draw(||SKIN.with(|s|{
                 let skin=s.get_or_init(Skin::load);
                 for (i,(tex,h)) in [(&skin.tap[0],11.),(&skin.drag[1],17.),(&skin.flick[0],23.),(&skin.head[1],16.)].into_iter().enumerate(){
                     sprite(tex,pos(i),vec2(width,h),0.,WHITE);
                 }
-            });
+            }));
             style.draw(pos(0),width,age%0.5,true,72);
         }
     }
@@ -119,7 +122,7 @@ impl Play {
         let now = time - self.offset;
         let scale = scale.clamp(0.35, 2.5)*if self.community{PHIRA_SCALE}else{1.};
         let poses = self.poses(now);
-        let chart_height = crate::ui::bounds().h;
+        let chart_height = self.chart_viewport().h;
         crate::skin::with_active(|custom| {
         let color = if !self.fc_indicator || self.stats.miss + self.stats.bad != 0 {
             WHITE
@@ -128,6 +131,7 @@ impl Play {
         } else {
             GOLD
         };
+        crate::skin::blend::straight(||{
         for &index in &self.line_order {
             let pose=poses[index];
             if pose.alpha<=0.{continue;}
@@ -153,6 +157,7 @@ impl Play {
                 draw_line(a.x,a.y,b.x,b.y,width,visuals.color(now,custom.filter(|_|color!=WHITE).map_or(color,|s|s.fx_color(self.stats.good==0)).with_alpha(1.)).with_alpha(pose.alpha));
             }
         }
+        });
         SKIN.with(|s| {
             let skin = s.get_or_init(Skin::load);
             let render=||{
@@ -185,7 +190,7 @@ impl Play {
                 }
             }
             };
-            if custom.is_some(){crate::skin::blend::draw(render);}else{render();}
+            crate::skin::blend::draw(render);
         });
         });
     }
@@ -320,7 +325,7 @@ impl Effect {
             ^ self.position.y.to_bits().rotate_right(7);
         if let Some(pack)=custom{
             pack.draw_hit(self.position,989.*0.18*scale,elapsed,self.grade==Grade::Perfect,self.angle,seed);
-        }else{style.draw(self.position,989.*0.18*scale,elapsed,self.grade==Grade::Perfect,seed);}
+        }else{style.draw_prepared(self.position,989.*0.18*scale,elapsed,self.grade==Grade::Perfect,seed);}
     }
 }
 

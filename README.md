@@ -38,6 +38,20 @@ cargo run --release -- --mute          # 静音
 cargo run --release -- --size 1680x720 # 指定窗口分辨率（--resolution 同义）
 cargo run --release -- --gallery       # 逐场景导出 preview/*.png 后退出
 cargo run -- --scene 6                 # 直接跳到指定场景，键盘 F1 打开场景索引
+cargo run -- --online-preview --mute   # 离线导出联机界面 preview/online-*.png
+```
+
+## 多人联机
+
+章节页展开「全部歌曲」，点「课题模式」左边的「多人联机」或按 M。2–4 人可用自定义房间码加入同一服务器，支持房主选曲、轮流选曲和成员提议。全员准备后房主直接开局。点「房间消息」或按 T 查看发言、状态、成绩和排名。
+
+桌面版可以临时启动局域网服务，也可以用独立的 `OpPhilon-Server.exe` 挂载章节包、配置 UAPIS。需要 QQ 登录时使用 `qq` 特性的 AuthBot：一个进程同时提供房间服务和 QQ 验证（官方 QQ 机器人开放平台，支持群聊和私聊）。[玩家指南](docs/MULTIPLAYER.md) · [开服与审核配置](room/README.md) · [QQ 登录](docs/ACCOUNT.md)
+
+```powershell
+cargo build --locked --release -p opphilon-room --bin opphilon-server
+cargo build --locked --release -p opphilon-room --features qq --bin opphilon-authbot
+cargo run --locked -- --multiplayer --mute
+cargo run --locked -- --multiplayer-check --mute
 ```
 
 首次运行前确认 `assets/catalog.json` 存在；没有音频设备时会自动回到静音模式。`target/debug/opphilon.exe --gallery --mute` 是开发时的快速出图命令。

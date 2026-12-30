@@ -499,7 +499,7 @@ impl App {
             center("▲  返回第一相", 800., 50., 20., if hover(716., 26., 168., 46.) { CYAN_LIGHT } else { WHITE });
             if clicked(716., 26., 168., 46.) { self.enter_ch9(0); return; }
         }
-        right("拖动平移  ·  滚轮缩放  ·  点击曲目查看详情", 1536., 866., 19., a(WHITE, 0.66));
+        right("拖动平移  滚轮缩放  点击曲目查看详情", 1536., 866., 19., a(WHITE, 0.66));
         if corner("back", true) || escape() { self.go(Chapters); return; }
         if self.profile() { self.open_settings(1); }
     }

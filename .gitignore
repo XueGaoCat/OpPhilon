@@ -2,6 +2,10 @@
 /素材/
 /assets/
 /save/
+/RoomCharts/
+server.json
+opphilon.key
+opphilon.key.identity
 /preview/
 /dist/
 *.log

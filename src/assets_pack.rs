@@ -8,6 +8,7 @@
 
 use crate::ui::Layout;
 use crate::app::file_picker::{Kind,Picker};
+use crate::app::announcements::{Board, IMPORT_BLUE, import_button};
 use macroquad::input::get_dropped_files;
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -808,6 +809,7 @@ fn start_import(state:&mut State, files:Vec<PathBuf>,root:PathBuf){
 struct UiAction {
     choose: bool,
     skip: bool,
+    announcements:bool,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -822,7 +824,7 @@ fn check_space(required: u64, available: u64) -> Result<(), String> {
 
 // A single column with a shared left edge, including the action hit boxes.
 fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
-    let blue = color_u8!(0, 119, 212, 255);
+    let blue = IMPORT_BLUE;
     clear_background(blue);
     let b = crate::ui::bounds();
     let portrait = b.h > b.w;
@@ -831,7 +833,7 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
     let top = b.y + (b.h - 730. * k) * 0.42;
     let width = (b.right() - x - b.w * 0.07).min(1130. * k);
     let line = |s:&str, y:f32, size:f32| crate::ui::fit(s,x,top+(y+size*0.59)*k,size*k,width,WHITE);
-    let mut action = UiAction { choose:false, skip:false };
+    let mut action = UiAction { choose:false, skip:false, announcements:false };
     let busy = matches!(state, State::Importing { .. });
     let extracting = matches!(state, State::Importing { progress: ImportProgress::Extracting { .. }, .. });
     // Keep the two dots and the curve aligned regardless of the CJK font's metrics.
@@ -867,16 +869,13 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
             }
             let button = |dx:f32,w:f32,label:&str| {
                 let r = Rect::new(x+dx*k,top+402.*k,w*k,74.*k);
-                let hover = r.contains(crate::ui::mouse());
-                if hover { draw_rectangle(r.x,r.y,r.w,r.h,WHITE); }
-                draw_rectangle_lines(r.x,r.y,r.w,r.h,4.*k,WHITE);
-                crate::ui::middle(label,r.center().x,r.center().y,27.*k,r.w-26.*k,if hover {blue} else {WHITE});
-                crate::ui::activated(|p|r.contains(p))
+                import_button(r,label,27.*k)
             };
             let choose = if cfg!(any(target_os="android",target_os="ios")) { "选择资源包" }
                 else if error.is_some() { "重新选择资源包" } else { "选择 AssetsPack" };
             action.choose = button(0.,325.,choose) || is_key_pressed(KeyCode::Enter);
             action.skip = existing && button(351.,270.,"使用现有资源");
+            action.announcements=button(if existing {647.}else{351.},221.,"公告列表");
             if let Some(e) = error {
                 let brief:String=e.chars().take(240).collect();
                 for (i,row) in wrap_text(&brief,23.*k,width).iter().take(3).enumerate() {
@@ -913,7 +912,7 @@ fn draw_screen(runtime: &Runtime, state: &State) -> UiAction {
     };
     line(&format!("{}代码：{}",if busy {"状态"} else {"提示"},code),626.,22.);
     line(&format!("数据目录：{}",runtime.root.display()),666.,22.);
-    if !busy && !cfg!(any(target_os="android",target_os="ios")) { line("Enter  选择文件       Esc  退出",707.,21.); }
+    if !busy && !cfg!(any(target_os="android",target_os="ios")) { line("Enter  选择文件       N  公告列表       Esc  退出",707.,21.); }
     action
 }
 
@@ -1271,11 +1270,21 @@ pub async fn import_screen(
     let allow_return=initial_error.is_none();
     let mut state = State::Idle { error: initial_error };
     let mut picker=Picker::default();
+    let mut board=Board::default();
     loop {
         clear_background(BLACK);
         crate::ui::begin();
         if is_quit_requested() {
             return false;
+        }
+        if board.visible(){
+            board.import_screen();
+            if is_key_pressed(KeyCode::F12) {
+                let _=fs::create_dir_all("preview");
+                crate::ui::opaque_frame().export_png("preview/assets-announcements.png");
+            }
+            next_frame().await;
+            continue;
         }
         if picker.active(){
             crate::ui::full_gradient(color_u8!(49,101,147,255),color_u8!(18,32,55,255));
@@ -1304,6 +1313,9 @@ pub async fn import_screen(
             start_import(&mut state, std::mem::take(&mut files), runtime.root.clone());
         }
         let action = draw_screen(runtime, &state);
+        if matches!(state,State::Idle{..}) && (action.announcements||is_key_pressed(KeyCode::N)){
+            board.open_import();
+        }
         if action.choose && matches!(state, State::Idle { .. }) {
             picker.open(Kind::Packs);
         }

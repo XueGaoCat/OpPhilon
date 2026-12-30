@@ -143,7 +143,7 @@ impl App{
 
 // Card outlines measured in normalized cover coordinates, projected with
 // the very same centre crop as ui::cover_texture (including the slanted ends).
-fn letter_at(panel:Plate,size:Vec2,point:Vec2)->Option<usize>{
+pub(in crate::app) fn letter_at(panel:Plate,size:Vec2,point:Vec2)->Option<usize>{
     if !panel.contains(point){return None;}
     let scale=((panel.w+slant(panel.h))/size.x).max(panel.h/size.y);
     let uv=(point-vec2(panel.cx(),panel.cy()))/(size*scale)+Vec2::splat(0.5);

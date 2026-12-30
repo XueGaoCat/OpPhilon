@@ -8,6 +8,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
+      - 'room/**'
       - 'vendor/**'
       - 'public/**'
       - 'tools/build_android.sh'

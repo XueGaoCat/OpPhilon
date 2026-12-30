@@ -15,7 +15,7 @@ pub enum Progress {
     Preparing,
 }
 
-pub(super) fn transfer(mut input:impl Read,mut output:impl Write,total:Option<u64>,progress:&mut impl FnMut(Progress)->bool)->Result<(),String>{
+pub(crate) fn transfer(mut input:impl Read,mut output:impl Write,total:Option<u64>,progress:&mut impl FnMut(Progress)->bool)->Result<(),String>{
     if total.is_some_and(|n|n>MAX_PACKAGE){return Err("谱面包超过 192 MB".into());}
     let mut buf=vec![0u8;64*1024];
     let mut received=0;

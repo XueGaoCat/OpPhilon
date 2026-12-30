@@ -6,6 +6,14 @@ use std::io::Write;
 
 const LOG:&str="target/smoke.log";
 
+/// Portable builds may run without access to the user's system TEMP folder.
+/// Put each fixture beside the other local smoke-test output.
+pub(super) fn scratch(prefix:&str)->tempfile::TempDir{
+    let root=std::env::current_dir().unwrap().join("target");
+    fs::create_dir_all(&root).expect("test output directory");
+    tempfile::Builder::new().prefix(prefix).tempdir_in(root).expect("test fixture directory")
+}
+
 pub fn begin_log(){
     fs::create_dir_all("target").expect("target");
     fs::write(LOG,"OpPhilon UI smoke test\n").expect("smoke log");
@@ -105,14 +113,23 @@ impl App{
         self.tap(230.,446.).await;
         assert_eq!(self.lib.chapter,0);
         for _ in 0..40{self.lib.deck.tick(0,self.db.chapters.len(),0.025);}
-        self.tap(320.,831.).await;
-        assert!(self.lib.banner.is_some());self.tap(586.,455.).await;
-        assert!(self.lib.banner.is_none());
+        self.tap(162.,bottom()-60.).await;
+        assert!(self.board.visible());
+        for _ in 0..120 {
+            if self.board.ready() {break;}
+            self.inspect(1.2).await;
+        }
+        self.tap(1460.,108.).await;
+        for _ in 0..120 {
+            if !self.board.visible(){break;}
+            self.inspect(1.2).await;
+        }
+        assert!(!self.board.visible());
         self.lib.song=self.db.find("Glaciaxion");
         self.lib.diff=2;
         self.tap(611.,724.).await;
         self.finish_transition(Songs).await;
-        log("PASS boot / transition / pan / expand / Play / back / poster");
+        log("PASS boot / transition / pan / expand / Play / back / announcements");
         self.tap(225.,545.).await;
         assert_eq!(self.db.songs[self.lib.song].title,"Credits");
         self.tap(225.,53.).await;assert!(self.lib.reverse);
@@ -622,8 +639,8 @@ impl App{
         if files.is_empty()||!files.last().unwrap().ends_with("Christmas.zip"){return;}
         let total=files.len();
         files.push(files.last().unwrap().clone());
-        let root=std::env::temp_dir().join(format!("opphilon-custom-{}-{}",std::process::id(),get_time().to_bits()));
-        let depot=crate::phira::Depot::at(&root);
+        let root=scratch("opphilon-custom-");
+        let depot=crate::phira::Depot::at(root.path());
         let local=self.db.local_song_count();
         let records=self.db.chapters[0].members.len();
         let index=self.db.custom();
@@ -657,7 +674,7 @@ impl App{
         self.tap(58.,55.).await;self.finish_transition(Chapters).await;
         assert_eq!(self.lib.chapter,index);
         self.audio.stop();
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
         log("PASS Custom / PEZ and ZIP / RPE metadata / duplicate handling / play / results / local score isolation");
     }
 

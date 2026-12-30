@@ -64,6 +64,7 @@ def package(binary, output, version, minimum, license_file):
         'UISupportedInterfaceOrientations': orientations,
         'UISupportedInterfaceOrientations~ipad': orientations,
         'UIRequiresFullScreen': True,
+        'NSLocalNetworkUsageDescription': '连接同一网络的 OpPhilon 多人房间，获取房间谱面并同步对局。',
         'UIStatusBarHidden': True,
         'UILaunchScreen': {},
         'UIFileSharingEnabled': True,

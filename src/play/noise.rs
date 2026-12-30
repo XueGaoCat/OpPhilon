@@ -803,10 +803,9 @@ impl Field {
         normal ^ if self.next_single_inversion{inverse==1}else{inverse%2==1}
     }
     fn blocked(&self,p:Vec2)->bool{self.native_blocked(p)||self.next_blocked(p)}
-    pub(super) fn update(&mut self,t:f32,mirror:bool,contacts:&mut Vec<Contact>){
+    pub(super) fn update(&mut self,t:f32,mirror:bool,contacts:&mut Vec<Contact>,canvas:Rect){
         if self.areas.is_empty()&&self.next.is_empty(){return;}
         self.time=t;
-        let canvas=crate::ui::bounds();
         self.visible.clear();
         if !self.areas.is_empty(){
             let first=self.ends.partition_point(|&end|end<=t);
@@ -1025,7 +1024,7 @@ mod tests {
     fn official_blocks_accept_optional_fields_and_expose_visible_geometry(){
         let bytes=rpe_chart(Some(json!([official_block()])),None);
         let mut play=Play::new(&bytes).unwrap();
-        play.noise.update(12.,false,&mut Vec::new());
+        play.noise.update(12.,false,&mut Vec::new(),play.chart_viewport());
         let blocks=&play.noise.visible;
         assert_eq!(blocks.len(),1);
         let b=blocks[0];
@@ -1048,7 +1047,7 @@ mod tests {
         });
         let bytes=serde_json::to_vec(&chart).unwrap();
         let mut play=Play::new(&bytes).unwrap();
-        play.noise.update(12.,false,&mut Vec::new());
+        play.noise.update(12.,false,&mut Vec::new(),play.chart_viewport());
         assert_eq!(play.noise.visible.len(),1);
     }
 
@@ -1175,7 +1174,7 @@ mod tests {
         let mut play=Play::new(&bytes).unwrap();
         assert!(play.has_noise());
         let sample=|play:&mut Play,time:f32|{
-            play.noise.update(time,false,&mut Vec::new());
+            play.noise.update(time,false,&mut Vec::new(),play.chart_viewport());
             play.noise.visible.first().copied()
         };
         let disabled=sample(&mut play,0.25).unwrap();
@@ -1223,12 +1222,12 @@ mod tests {
         let blocks=json!([block(true),block(true),block(true)]);
         let bytes=rpe_chart(Some(blocks.clone()),None);
         let mut play=Play::new(&bytes).unwrap();
-        play.noise.update(1.5,false,&mut Vec::new());
+        play.noise.update(1.5,false,&mut Vec::new(),play.chart_viewport());
         let point=vec2(450.*1600./1350.+800.,450.-250.);
         assert!(play.noise.blocked(point));
         let bytes=rpe_chart(Some(blocks),Some(json!({"ignoreTripleInversion":true})));
         let mut play=Play::new(&bytes).unwrap();
-        play.noise.update(1.5,false,&mut Vec::new());
+        play.noise.update(1.5,false,&mut Vec::new(),play.chart_viewport());
         assert!(!play.noise.blocked(point));
     }
 
@@ -1298,6 +1297,36 @@ mod tests {
     }
 
     #[test]
+    fn wide_safe_area_aligns_native_lines_notes_and_noise(){
+        let frame=crate::ui::play_area::Frame::new(
+            vec2(1920.,884.),Default::default(),[98./1920.,52./884.,0.,69./884.]);
+        crate::ui::set_test_canvas(Some(frame.canvas));
+        let chart=json!({
+            "formatVersion":3,"offset":0,
+            "judgeLineList":[{"bpm":120,
+                "judgeLineMoveEvents":[{"startTime":0,"endTime":32,"start":0.185,"end":0.185,"start2":0.5,"end2":0.5}],
+                "judgeLineRotateEvents":[{"startTime":0,"endTime":32,"start":90,"end":90}],
+                "notesAbove":[{"type":1,"time":32,"positionX":1,"speed":1}]}],
+            "blockAreaList":[{"topRightPercentage":{"x":0.815,"y":0.815},"bottomLeftPercentage":{"x":0.185,"y":0.185},
+                "appearTime":0.0,"enableTime":0.0,"disableTime":1.0,"disappearTime":1.0}]
+        });
+        let mut play=Play::new(&serde_json::to_vec(&chart).unwrap()).unwrap();
+        play.update(0.,true);
+        let pose=play.poses(0.)[0];
+        let block=play.noise.visible[0];
+        assert!(close(pose.origin.x,block.center.x-block.half.x));
+        assert!(close(frame.viewport.x+(pose.origin.x-frame.canvas.x)*frame.viewport.w/frame.canvas.w,98.+0.185*1822.));
+        assert!(close(pose.target(play.notes[0].x).x,pose.origin.x));
+        assert!(close(pose.normal.length(),1.));
+        assert!(close(play.chart_viewport().w,frame.canvas.w));
+        play.set_community(true);
+        play.update(0.,true);
+        assert!(close(play.chart_viewport().w,1600.));
+        let block=play.noise.visible[0];
+        assert!(close(play.poses(0.)[0].origin.x,block.center.x-block.half.x));
+    }
+
+    #[test]
     fn noise_coordinates_follow_a_non_16_9_canvas(){
         let design=Rect{x:0.,y:0.,w:W,h:H};
         let canvas=Rect{x:-260.,y:0.,w:2120.,h:900.};
@@ -1308,13 +1337,13 @@ mod tests {
         }]);
         let mut play=Play::new(&rpe_chart(Some(full),None)).unwrap();
         crate::ui::set_test_canvas(Some(canvas));
-        play.noise.update(1.,false,&mut Vec::new());
+        play.noise.update(1.,false,&mut Vec::new(),play.chart_viewport());
         let block=play.noise.visible[0];
         assert!((block.center-vec2(canvas.center().x,canvas.y+canvas.h*0.5)).length()<0.01,"{:?}",block.center);
         assert!((block.half-vec2(canvas.w*0.5,canvas.h*0.5)).length()<0.01,"{:?}",block.half);
 
         let mut play=Play::new(&rpe_chart(Some(next_blocks()),None)).unwrap();
-        play.noise.update(0.25,false,&mut Vec::new());
+        play.noise.update(0.25,false,&mut Vec::new(),play.chart_viewport());
         let block=play.noise.visible[0];
         assert!((block.center.x-(canvas.x+(475./1350.+0.5)*canvas.w)).abs()<0.01,"{:?}",block.center);
         assert!((block.center.y-(canvas.y+(0.5-250./900.)*canvas.h)).abs()<0.01,"{:?}",block.center);

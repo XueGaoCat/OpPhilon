@@ -71,11 +71,11 @@ impl Depot{
         let work=self.staging()?;
         let name=file.file_name().unwrap_or_default().to_string_lossy();
         match ext(&name).as_str(){
-            "zip"|"pez"=>self.finish(file,work,None,&mut |_|true),
+            "zip"|"pez"=>self.finish(file,work,None,false,&mut |_|true),
             "rpe"|"json"|"pec"|"pgr" if !is_sidecar(&name)=>{
                 let path=work.0.join("package.pez");
                 wrap_loose(file,&path)?;
-                self.finish(&path,work,None,&mut |_|true)
+                self.finish(&path,work,None,false,&mut |_|true)
             }
             _=>Err("请选择 PEZ、ZIP、JSON、RPE、PGR 或 PEC 谱面".into()),
         }

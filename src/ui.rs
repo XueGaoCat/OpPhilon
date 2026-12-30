@@ -49,6 +49,7 @@ pub const BLUE: Color = color_u8!(118, 219, 255, 255);
 pub const SUN: Color = color_u8!(255, 227, 141, 255);
 thread_local!{
     static PAGE_ALPHA:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
+    static PANEL_ZOOM:std::cell::Cell<f32>=const{std::cell::Cell::new(1.)};
 }
 /// Draw a whole page with one opacity multiplier. Every helper below fades
 /// its tint, so a page being cross-faded keeps its internal layering.
@@ -61,7 +62,7 @@ pub fn with_alpha<T>(alpha:f32,f:impl FnOnce()->T)->T{
 pub fn fade(c:Color)->Color{
     let k=PAGE_ALPHA.with(|v|v.get());
     if k>=0.999{return c;}
-    a(c,c.a*k)
+    a(c,k)
 }
 /// Translate everything drawn inside `f` horizontally, like a page sliding
 /// between two tabs. Hit tests keep using the logical (unshifted) layout.
@@ -72,6 +73,28 @@ pub fn shifted(offset:Vec2,f:impl FnOnce()){
     set_camera(&cam);
     f();
     set_camera(&camera());
+}
+/// Uniform scale about the centre of the menu. Keep the panel's input and
+/// scissor in the same coordinate system as its geometry during the tween.
+pub fn panel_zoom<T>(scale:f32,draw:impl FnOnce()->T)->T{
+    if (scale-1.).abs()<0.0001{return draw();}
+    let mut cam=camera();
+    let center=cam.target;
+    let prev=PANEL_ZOOM.replace(scale);
+    let saved=GESTURE.with_borrow_mut(|g|{
+        let saved=(g.start,g.last,g.drag);
+        g.start=center+(g.start-center)/scale;
+        g.last=center+(g.last-center)/scale;
+        g.drag/=scale;
+        saved
+    });
+    cam.zoom*=scale;
+    set_camera(&cam);
+    let result=draw();
+    set_camera(&camera());
+    GESTURE.with_borrow_mut(|g|{(g.start,g.last,g.drag)=saved;});
+    PANEL_ZOOM.set(prev);
+    result
 }
 pub fn a(mut c:Color, alpha:f32)->Color { c.a *= alpha.clamp(0.,1.); c }
 pub fn ease(t:f32)->f32 {1.-(1.-t.clamp(0.,1.)).powi(3)}
@@ -244,7 +267,7 @@ impl Cache {
         if let Some((tex,last))=self.textures.get_mut(name){ *last=self.clock;return tex.clone(); }
         let source=name.strip_prefix('~').unwrap_or(name);
         let path=if source.contains('/')||source.contains('\\') {source.to_owned()}else{format!("assets/ui/{source}.png")};
-        let tex=match fs::read(&path).ok().and_then(|b|::image::load_from_memory(&b).ok()){
+        let tex=if source.is_empty(){Texture2D::from_rgba8(1,1,&[0,0,0,255])}else{match fs::read(&path).ok().and_then(|b|::image::load_from_memory(&b).ok()){
             Some(img)=>{
                 let img=if source!=name {
                     // The menu uses a much wider blur than gameplay. Cache a
@@ -254,7 +277,7 @@ impl Cache {
                 Texture2D::from_rgba8(img.width() as u16,img.height() as u16,&img)
             }
             None=>{eprintln!("Image missing: {path}");Texture2D::from_rgba8(1,1,&[41,53,69,255])}
-        };
+        }};
         tex.set_filter(FilterMode::Linear);
         self.pixels+=(tex.width()*tex.height()) as u64;
         while self.pixels>60_000_000 && self.textures.len()>18 {
@@ -393,6 +416,9 @@ pub fn clip_rows(y:f32,bottom:f32,f:impl FnOnce()){
 }
 pub fn clip_rect(r:Rect,f:impl FnOnce()){
     let b=bounds();
+    let k=PANEL_ZOOM.get();
+    let c=b.center();
+    let r=Rect::new(c.x+(r.x-c.x)*k,c.y+(r.y-c.y)*k,r.w*k,r.h*k);
     let Some(r)=r.intersect(b) else{return;};
     let (vx,vy,vw,vh)=camera().viewport.unwrap();
     let top=screen_height() as i32-vh-vy;
@@ -440,8 +466,10 @@ impl Snapshot{
             self.crop.x+self.crop.w*(x-b.x)/b.w,
             self.crop.y+self.crop.h*(1.-(y-b.y)/b.h),a(WHITE,alpha));
         let end=b.y+b.h;
-        draw_mesh(&Mesh{vertices:vec![v(left(start),start),v(right,start),v(right,end),v(left(end),end)],
-            indices:vec![0,1,2,0,2,3],texture:Some(self.target.texture.clone())});
+        crate::skin::blend::frame(||{
+            draw_mesh(&Mesh{vertices:vec![v(left(start),start),v(right,start),v(right,end),v(left(end),end)],
+                indices:vec![0,1,2,0,2,3],texture:Some(self.target.texture.clone())});
+        });
     }
 }
 /// A soft, darkened menu backdrop with the shared TriGrid material.

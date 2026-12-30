@@ -4,6 +4,8 @@ mod http;
 mod package;
 pub use http::{Client, Progress};
 pub use package::Depot;
+pub(crate) use package::picture;
+pub(crate) use http::transfer;
 use serde::{Deserialize,Serialize};
 
 pub const CHAPTER:&str="Phira";

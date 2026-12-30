@@ -16,11 +16,18 @@ pub(super) struct Search {
 
 impl Search {
     pub fn editing(&self)->bool{self.before.is_some()}
+    pub(super) fn finish_editing(&mut self){
+        if self.before.take().is_some(){crate::mobile::cancel_text_input();}
+        self.select_all=false;
+    }
     pub fn clear(&mut self){*self=Self::default();}
 
     /// Returns whether this frame's input belongs to the field. In particular,
     /// Enter confirms text without also opening a song or importing a file.
     pub fn show(&mut self,p:Plate,hint:&str,prompt:&str)->bool{
+        self.field(p,hint,prompt,true)
+    }
+    pub(super) fn field(&mut self,p:Plate,hint:&str,prompt:&str,search:bool)->bool{
         let erase=p.col(p.w-56.,56.);
         let active=self.editing();
         let mobile=crate::mobile::available();
@@ -34,7 +41,7 @@ impl Search {
             }
         }else if clearable&&erase.clicked(){
             self.clear();handled=true;
-        }else if p.clicked()||ctrl()&&key(KeyCode::F)||!active&&key(KeyCode::Slash){
+        }else if p.clicked()||search&&(ctrl()&&key(KeyCode::F)||!active&&key(KeyCode::Slash)){
             self.before.get_or_insert_with(||self.text.clone());
             self.select_all=true;
             clear_input_queue();
@@ -69,25 +76,28 @@ impl Search {
         let c=if edit{INK}else{WHITE};
         p.fill(if edit{WHITE}else if p.hover(){a(WHITE,0.2)}else{a(WHITE,0.11)});
         let (x,y)=(p.x+31.,p.cy()-2.);
-        draw_circle_lines(x,y,9.,2.6,c);
-        draw_line(x+6.,y+6.,x+15.,y+15.,3.,c);
-        let width=p.w-if clearable{113.}else{76.};
+        let pad=if search{
+            draw_circle_lines(x,y,9.,2.6,c);
+            draw_line(x+6.,y+6.,x+15.,y+15.,3.,c);
+            59.
+        }else{22.};
+        let width=p.w-pad-if clearable{54.}else{17.};
         let ink=if edit&&self.select_all{color_u8!(14,112,157,255)}else{c};
         if self.failed||self.text.is_empty(){
-            trimmed(if self.failed{"无法打开键盘"}else{hint},p.x+59.,p.cy(),21.,width,a(c,0.68));
+            trimmed(if self.failed{"无法打开键盘"}else{hint},p.x+pad,p.cy(),21.,width,a(c,0.68));
         }else{
-            trimmed(&self.text,p.x+59.,p.cy(),23.,width,ink);
+            trimmed(&self.text,p.x+pad,p.cy(),23.,width,ink);
         }
         if edit{
             p.row(p.y+p.h-3.,3.).fill(CYAN_LIGHT);
             if !self.select_all&&get_time()%1.0<0.58{
-                let cursor=p.x+59.+text_width(&self.text,23.).min(width)+2.;
+                let cursor=p.x+pad+text_width(&self.text,23.).min(width)+2.;
                 draw_line(cursor,p.cy()-12.,cursor,p.cy()+12.,2.,INK);
             }
         }
         if clearable{
             if erase.hover(){erase.fill(a(c,0.09));}
-            for u in [-1.,1.]{draw_line(erase.cx()-8.,p.cy()-u*8.,erase.cx()+8.,p.cy()+u*8.,2.5,c);}
+            for u in [-1.,1.]{draw_line(erase.cx()-8.,p.cy()-u*8.,erase.cx()+8.,p.cy()+u*8.,2.5,fade(c));}
         }
         handled
     }

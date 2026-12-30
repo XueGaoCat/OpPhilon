@@ -6,6 +6,17 @@ use motion::{CARD_TOP,CARD_HEIGHT,EXPANDED,PITCH};
 const PLAY_H:f32=98./1.2;
 const ALL_W:f32=305.2;
 const ALL_MARGIN:f32=18.;
+const ACTION_GAP:f32=1.5;
+
+/// Keep both columns on the card's own slanted grid as the deck slides.
+fn all_song_actions(card:Plate)->[Plate;4]{
+    let lower=card.row(card.y+card.h-ALL_MARGIN-PLAY_H,PLAY_H);
+    let upper=card.row(lower.y-PLAY_H-ACTION_GAP,PLAY_H);
+    let right=card.w-ALL_MARGIN-ALL_W;
+    let left_width=right-ALL_MARGIN-ACTION_GAP;
+    [upper.col(ALL_MARGIN,left_width),upper.col(right,ALL_W),
+        lower.col(ALL_MARGIN,left_width),lower.col(right,ALL_W)]
+}
 
 fn chapter_blur(db:&Data,index:usize)->String{
     let chapter=&db.chapters[index];
@@ -52,10 +63,9 @@ impl App {
     pub fn chapters(&mut self){
         let total=self.db.chapters.len();
         let dt=get_frame_time().min(0.08);
-        if let Some(promo)=self.lib.banner{
+        if self.board.visible(){
             menu_bg(&chapter_blur(&self.db,self.lib.chapter),0.71,self.grid_time(),0.38);
-            icon(promo,800.,450.,1050.,WHITE);
-            if hit()||escape(){self.lib.banner=None;self.sound("Tap2");}
+            self.announcement_panel();
             return;
         }
         self.lib.deck.tick(self.lib.chapter,total,dt);
@@ -88,6 +98,7 @@ impl App {
         let mut tutorial=false;
         let mut play=key(KeyCode::Enter)||key(KeyCode::Space);
         let mut challenge=key(KeyCode::Tab);
+        let mut multiplayer=key(KeyCode::M);
         let difficulty=&self.db.songs[self.lib.song].charts[self.lib.diff].difficulty;
         for (i,p,open) in self.lib.deck.items(y){
             if p.left(y)+p.w< -42. || p.left(y+p.h)>W+42. {continue;}
@@ -121,19 +132,21 @@ impl App {
             let top_right=p.left(y)+p.w-47.;
             let counts=self.lib.counts[i];
             if i==0{
-                let panel=p.row(bottom-175.,150.);
-                panel.col(0.,424.).fill(a(BLACK,0.50*amount));
-                let start=p.left(bottom);
+                let [room,course,stats,all]=all_song_actions(p);
+                stats.fill(a(BLACK,0.50*amount));
                 if item.missing(){
-                    fit("已安装必备底包",start+58.,bottom-119.,30.,360.,bright);
-                    fit("选择章节包即可添加歌曲",start+49.,bottom-70.,22.,343.,a(WHITE,0.76*amount));
+                    middle("已安装必备底包",stats.cx()+4.,stats.cy()-14.,24.,stats.w-25.,bright);
+                    middle("选择章节包即可添加歌曲",stats.cx()-3.,stats.cy()+15.,18.,stats.w-25.,a(WHITE,0.76*amount));
                 }else{
                     let level=if matches!(difficulty.as_str(),"EZ"|"HD"|"IN"|"AT"){difficulty.as_str()}else{"IN"};
-                    label(level,start+55.,bottom-94.,123.,a(WHITE,0.22*amount));
-                    draw_counts(counts,start+86.,bottom-66.,amount);
+                    let k=(stats.w/(EXPANDED-2.*ALL_MARGIN-ALL_W-ACTION_GAP)).min(1.);
+                    center(level,stats.x+67.*k,stats.cy(),81.*k,a(WHITE,0.20*amount));
+                    draw_scaled_counts(counts,stats.cx()-127.5*k,stats.cy()-7.*k,amount,k);
                 }
-                let all=p.row(bottom-18.-PLAY_H,PLAY_H).col(p.w-ALL_W-ALL_MARGIN,ALL_W);
-                let course=all.offset(slant(PLAY_H+1.5),-PLAY_H-1.5);
+                room.fill(a(BLACK,amount*if room.hover(){0.87}else{0.69}));
+                room.col(0.,5.).fill(a(CYAN_LIGHT,amount));
+                room.caption("多人联机",29.,bright);
+                if amount>0.75{multiplayer|=room.clicked();}
                 let captions=if item.missing(){["游玩教学","导入章节包"]}else{["课题模式","全部歌曲"]};
                 for (area,txt) in [(course,captions[0]),(all,captions[1])]{
                     area.fill(a(WHITE,amount*if area.hover(){1.}else{0.91}));
@@ -192,6 +205,7 @@ impl App {
             }
         }
         if let Some(id)=selected{self.expand_chapter(id,false);}
+        if multiplayer{self.open_multiplayer();return;}
         if tutorial{self.return_to=Chapters;self.tutorial();return;}
         if import{self.pick_charts();return;}
         if online||key(KeyCode::P){self.sound("Tap1");self.open_phira();return;}
@@ -201,17 +215,17 @@ impl App {
             self.sound("Tap1");self.select_chapter(if challenge{0}else{focus},challenge);return;
         }
         if escape(){self.go(Splash(self.cfg.splash));return;}
-        let promo=((self.page_time/6.) as i32)%2==0;
-        let (img,poster,size)=if promo{("Rizline_CN0","RizlinePromoZhHans",495.)}else{("JoinQQGuildBanner","JoinQQGuildPromo",441.)};
-        icon(img,if promo{227.}else{216.},bottom()-68.,size,WHITE);
-        if clicked(0.,bottom()-110.,size-30.,106.){self.lib.banner=Some(poster);self.sound("Tap1");}
+        self.announcement_button();
     }
 }
 fn draw_counts(counts:[usize;4],x:f32,y:f32,opacity:f32){
+    draw_scaled_counts(counts,x,y,opacity,1.);
+}
+fn draw_scaled_counts(counts:[usize;4],x:f32,y:f32,opacity:f32,k:f32){
     for (j,n) in counts.into_iter().enumerate(){
-        let xx=x+j as f32*85.;
-        center(&n.to_string(),xx,y,28.,a(WHITE,opacity));
-        center(["All","Clear","Full Combo","Phi"][j],xx,y+16.,13.,a(WHITE,opacity));
+        let xx=x+j as f32*85.*k;
+        center(&n.to_string(),xx,y,28.*k,a(WHITE,opacity));
+        center(["All","Clear","Full Combo","Phi"][j],xx,y+16.*k,13.*k,a(WHITE,opacity));
     }
 }
 pub fn play_triangle(x:f32,y:f32,h:f32,thickness:f32,c:Color){

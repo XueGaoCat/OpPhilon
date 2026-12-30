@@ -131,6 +131,9 @@ struct Effect {
 
 /// Whether the chart may use an external `blockAreaList` file.
 pub(crate) fn needs_block_sidecar(data:&[u8])->bool{chart::sidecar_needed(data)}
+pub(crate) fn sidecar_for(path:&str,data:&[u8])->Result<Option<String>,String>{
+    if needs_block_sidecar(data){noise::find_sidecar(path)}else{Ok(None)}
+}
 
 pub struct Play {
     noise: noise::Field,
@@ -210,7 +213,7 @@ impl Play {
     /// `blockAreaList.json`; ambiguous exports are reported, not guessed.
     pub fn load_file(path:&str,package_offset:f32,speed_170:bool)->Result<Self,String>{
         let bytes=std::fs::read(path).map_err(|e|format!("{path}  {e}"))?;
-        let sidecar=if needs_block_sidecar(&bytes){noise::find_sidecar(path)?}else{None};
+        let sidecar=sidecar_for(path,&bytes)?;
         let block=match &sidecar{
             Some(file)=>{
                 let bytes=std::fs::read(file).map_err(|e|format!("{file}  {e}"))?;
@@ -246,14 +249,21 @@ impl Play {
     }
     pub(crate) fn chart_effects(&self)->&effects::ChartEffects{&self.chart_fx}
     pub(crate) fn effect_time(&self,time:f32)->f32{time-self.offset}
-    fn chart_scale(&self)->Vec2{
-        crate::ui::chart_scale_for_aspect(crate::ui::bounds(),self.chart_aspect,self.force_aspect)
+    fn chart_scale(&self, canvas: Rect)->Vec2{
+        // Local charts use the entire fitted play area. Only an explicit
+        // aspect or a community package opts into Phira's letterboxing.
+        if !self.community && !self.force_aspect
+            && self.chart_aspect == crate::data::default_aspect_ratio()
+        {
+            return vec2(canvas.w / crate::ui::W, canvas.h / crate::ui::H);
+        }
+        crate::ui::chart_scale_for_aspect(canvas,self.chart_aspect,self.force_aspect)
     }
     /// Visible chart area before the full-screen backdrop/HUD. Phira letterboxes
     /// this area when the device is wider than the chart's aspectRatio.
     pub(crate) fn chart_viewport(&self)->Rect{
         let b=crate::ui::bounds();
-        let scale=self.chart_scale();
+        let scale=self.chart_scale(b);
         let width=crate::ui::W*scale.x;
         let height=crate::ui::H*scale.y;
         Rect::new(b.center().x-width*0.5,b.center().y-height*0.5,width,height)
@@ -279,7 +289,8 @@ impl Play {
             self.inputs.poll(time)
         };
         let now = time - self.offset;
-        self.noise.update(now, self.mirror, &mut contacts);
+        let viewport = self.chart_viewport();
+        self.noise.update(now, self.mirror, &mut contacts, viewport);
         self.advance(now, autoplay, &mut contacts)
     }
 
@@ -303,14 +314,19 @@ impl Play {
                 p.normal=vec2(p.axis.y,-p.axis.x);
             }
         }
-        // On screens taller than 16:9 the chart's normalized vertical space
-        // fills the window instead of being squeezed into the 16:9 safe area.
-        let scale=self.chart_scale();
+        let scale=self.chart_scale(crate::ui::bounds());
         if (scale.x-1.).abs()>1e-6 || (scale.y-1.).abs()>1e-6 {
-            for p in &mut out {
-                let normal=p.normal;
+            for (p, line) in out.iter_mut().zip(&self.lines) {
                 p.origin.x=800.+(p.origin.x-800.)*scale.x;
                 p.origin.y=450.+(p.origin.y-450.)*scale.y;
+                if line.native() && !self.community {
+                    // PE rotation is an angle in screen space. Scale the
+                    // lane and approach distances in local space before rotating.
+                    p.axis *= scale.x;
+                    p.normal *= scale.y;
+                    continue;
+                }
+                let normal=p.normal;
                 p.axis.x*=scale.x;
                 p.axis.y*=scale.y;
                 p.normal=scaled_scroll_normal(p.axis,normal,scale);
@@ -452,6 +468,7 @@ mod tests {
     #[test]
     fn phira_chart_aspect_letterboxes_the_chart_viewport(){
         let mut p=Play::new(FIXTURE).unwrap();
+        p.set_community(true);
         crate::ui::set_test_canvas(Some(Rect{x:0.,y:0.,w:1600.,h:900.}));
         p.set_chart_aspect(4./3.,false);
         let view=p.chart_viewport();

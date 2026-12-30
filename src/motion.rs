@@ -18,6 +18,8 @@ impl Scroll {
     pub fn at(pos:f32)->Self{Self{pos,destination:pos,..Default::default()}}
     pub fn teleport(&mut self,pos:f32){*self=Self::at(pos);}
     pub fn target(&self)->f32{self.destination}
+    /// Move the reference point while preserving any drag or inertial motion.
+    pub fn shift(&mut self,amount:f32){self.pos+=amount;self.destination+=amount;}
     pub fn moving(&self)->bool{self.tracking||(self.pos-self.destination).abs()>0.004}
     pub fn to(&mut self,target:f32){
         self.tracking=false; self.velocity=0.; self.destination=target;

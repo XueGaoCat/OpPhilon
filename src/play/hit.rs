@@ -29,13 +29,14 @@ struct Atlas {
 impl Atlas {
     fn load()->Option<Self>{
         let bytes=std::fs::read(FILE).ok()?;
-        let image=Image::from_file_with_format(&bytes,None).ok()?;
+        let mut image=Image::from_file_with_format(&bytes,None).ok()?;
         let w=usize::from(image.width);
         let h=usize::from(image.height);
         if w==0||!w.is_multiple_of(COLUMNS)||w*ROWS!=h*COLUMNS {
             eprintln!("Invalid hit sheet {w}x{h}. Expected 6 × 5 square cells.");
             return None;
         }
+        crate::skin::blend::prepare_rgba(&mut image.bytes);
         let texture=Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Linear);
         Some(Self{texture,cell:(w/COLUMNS) as f32})
@@ -76,6 +77,10 @@ impl HitStyle {
 
     /// 'note_width' is the unhighlighted note size, in the 1600x900 scene.
     pub fn draw(self,center:Vec2,note_width:f32,age:f32,perfect:bool,seed:u32){
+        crate::skin::blend::draw(||self.draw_prepared(center,note_width,age,perfect,seed));
+    }
+
+    pub(super) fn draw_prepared(self,center:Vec2,note_width:f32,age:f32,perfect:bool,seed:u32){
         let Some(idx)=frame(age) else{return;};
         if self==Self::Classic{
             let drawn=CLASSIC.with(|bank|{

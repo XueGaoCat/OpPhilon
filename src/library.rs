@@ -6,13 +6,15 @@ mod selector;
 #[path = "library/random.rs"]
 mod random;
 pub use selector::{rank,draw_selection,draw_art,cover_panel};
+pub(super) use selector::{ACTIVE_Y,INFO,TOOLBAR,DifficultyStrip,draw_selection_label,labelled_arrow};
+pub(super) use random::letter_at;
 
 #[derive(Default)]
 pub struct Library{
     pub chapter:usize, pub song:usize,pub diff:usize,
     pub challenge:bool,pub picks:Vec<(usize,usize)>,pub auto:bool,
     pub last_move:f64,pub preview:Option<(usize,usize)>,pub detail:bool,
-    pub deck:Deck,pub banner:Option<&'static str>,pub counts:Vec<[usize;4]>,
+    pub deck:Deck,pub counts:Vec<[usize;4]>,
     pub order:usize,pub reverse:bool,
     pub(super) search:search::Search,
     pub(super) list:Vec<usize>,scroll:Scroll,tracking:Option<Axis>,
@@ -183,6 +185,7 @@ impl Library{
 }
 
 impl App{
+    pub(super) fn room_random(&mut self,button:Plate)->bool{self.random_control(button)}
     pub fn select_chapter(&mut self,index:usize,course:bool) {
         let chapter=&self.db.chapters[index];
         if chapter.members.is_empty(){
@@ -198,6 +201,7 @@ impl App{
         self.lib.search.clear();
         self.lib.chapter=index;
         self.lib.sort(&self.db,&self.cfg);
+        if self.multi.active(){self.go(Songs);return;}
         if self.story_tools&&!course {
             match self.db.chapters[index].image.as_str() {
                 "MainStory8_2" => { self.enter_ch8(); return; }
@@ -252,7 +256,7 @@ impl App{
         }
         if diff!=self.lib.diff{self.change_diff(diff);}
         if key(KeyCode::M)&&!self.lib.challenge{self.cfg.mirror=!self.cfg.mirror;}
-        if key(KeyCode::A){self.lib.auto=!self.lib.auto;}
+        if key(KeyCode::A)&&!self.multi.active(){self.lib.auto=!self.lib.auto;}
         if key(KeyCode::I)&&self.db.chapters[self.lib.chapter].image!=data::CUSTOM{self.toggle_detail();}
     }
     fn toggle_detail(&mut self){

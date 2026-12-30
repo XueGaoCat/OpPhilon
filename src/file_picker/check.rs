@@ -18,8 +18,8 @@ impl App{
     pub(in crate::app) async fn check_picker(&mut self){
         assert!(self.temporary);
         let previous=layout();
-        let root=std::env::temp_dir().join(format!("opphilon-picker-{}-{}",std::process::id(),get_time().to_bits()));
-        fs::create_dir(&root).unwrap();
+        let fixture=crate::app::check::scratch("opphilon-picker-");
+        let root=fixture.path().to_path_buf();
         let charts=root.join("Charts");
         fs::create_dir(&charts).unwrap();
         fs::create_dir(charts.join("精选")).unwrap();
@@ -75,6 +75,6 @@ impl App{
             assert!(!self.picker.active());
         }
         LAST.with_borrow_mut(|dirs|*dirs=Default::default());
-        fs::remove_dir_all(root).unwrap();
+        fixture.close().unwrap();
     }
 }
